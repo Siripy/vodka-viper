@@ -1576,6 +1576,6 @@ export default {
   "Max FPS": "최대 FPS",
   "{0} effects reduced": "효과 {0}개 감소",
   "Steady frame rate": "안정적인 프레임 속도",
-  "Holds the FPS cap evenly on your screen and reduces draw distance and crowds when a place is too heavy. Uses VSync and adds input delay.": "화면에 맞춰 FPS 제한을 고르게 유지하고, 부하가 큰 곳에서는 표시 거리와 군중을 줄입니다. VSync를 사용하며 입력 지연이 늘어납니다.",
+  "Holds the FPS cap evenly on your screen, reads your input as late as possible, and reduces draw distance and crowds when a place is too heavy. Uses VSync.": "화면에 맞춰 FPS 제한을 고르게 유지하고, 입력을 최대한 늦게 읽으며, 부하가 큰 곳에서는 표시 거리와 군중을 줄입니다. VSync를 사용합니다.",
   "Steady 30": "안정 30",
 } satisfies Record<string, string>

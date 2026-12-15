@@ -1525,6 +1525,6 @@ export default {
   "Max FPS": "最大FPS",
   "{0} effects reduced": "{0}個のエフェクトを軽減",
   "Steady frame rate": "フレームレート安定化",
-  "Holds the FPS cap evenly on your screen and reduces draw distance and crowds when a place is too heavy. Uses VSync and adds input delay.": "FPS上限を画面に合わせて均一に保ち、負荷の高い場所では描画距離と群衆を減らします。VSyncを使用し、入力遅延が増えます。",
+  "Holds the FPS cap evenly on your screen, reads your input as late as possible, and reduces draw distance and crowds when a place is too heavy. Uses VSync.": "FPS上限を画面に合わせて均一に保ち、入力をできるだけ遅く読み取り、負荷の高い場所では描画距離と群衆を減らします。VSyncを使用します。",
   "Steady 30": "安定30",
 } satisfies Record<string, string>

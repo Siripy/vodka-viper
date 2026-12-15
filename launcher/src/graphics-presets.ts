@@ -84,9 +84,10 @@ function graphicsPresets() {
     }
     Object.assign(settings, profile.extra)
     if (profile.steady) {
-      // Reflex keeps no frame waiting, which is what covers a long one here.
+      // Reflex stays on. Frame Warp turns each picture to the newest camera
+      // input just before it is shown.
       Object.assign(launch, { holdFrameRate: true })
-      Object.assign(settings, { frame_rate: '30', reflex: 'off' })
+      Object.assign(settings, { frame_rate: '30', ...(nvidia ? { frame_warp: 'on' } : {}) })
       for (const [key] of presetOverrides()) delete settings[key]
     }
     launch.console = profile.console
@@ -133,7 +134,7 @@ function applyPreset({ launch, settings }: GraphicsPreset, label: string, whole 
   if (whole && !launch.holdFrameRate && state.config.launch.holdFrameRate) {
     launch = { ...launch, holdFrameRate: false }
     if (settingValue('frame_rate') === '30') restored.frame_rate = 'default'
-    if (settingValue('reflex') === 'off') restored.reflex = 'default'
+    if (settingValue('frame_warp') === 'on') restored.frame_warp = 'default'
   }
   if (Object.keys(launch).length) {
     Object.assign(state.config.launch, launch)

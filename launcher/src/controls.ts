@@ -180,7 +180,7 @@ export const launchFields: LaunchFieldMeta[] = [
   {
     key: 'holdFrameRate',
     label: 'Steady frame rate',
-    description: 'Holds the FPS cap evenly on your screen and reduces draw distance and crowds when a place is too heavy. Uses VSync and adds input delay.',
+    description: 'Holds the FPS cap evenly on your screen, reads your input as late as possible, and reduces draw distance and crowds when a place is too heavy. Uses VSync.',
     control: 'toggle',
   },
   {

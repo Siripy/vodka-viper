@@ -1363,6 +1363,6 @@ export default {
   "Max FPS": "Maximale FPS",
   "{0} effects reduced": "{0} Effekte reduziert",
   "Steady frame rate": "Stabile Bildrate",
-  "Holds the FPS cap evenly on your screen and reduces draw distance and crowds when a place is too heavy. Uses VSync and adds input delay.": "Hält das FPS-Limit gleichmäßig auf deinem Bildschirm und verringert Sichtweite und Menschenmengen, wenn ein Ort zu aufwendig ist. Nutzt VSync und erhöht die Eingabeverzögerung.",
+  "Holds the FPS cap evenly on your screen, reads your input as late as possible, and reduces draw distance and crowds when a place is too heavy. Uses VSync.": "Hält das FPS-Limit gleichmäßig auf deinem Bildschirm, liest deine Eingaben so spät wie möglich und verringert Sichtweite und Menschenmengen, wenn ein Ort zu aufwendig ist. Nutzt VSync.",
   "Steady 30": "Stabile 30",
 } satisfies Record<string, string>

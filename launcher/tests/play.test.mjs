@@ -116,14 +116,15 @@ test('Steady 30 caps and holds the frame rate, and another preset gives it back'
     const s = fixture(nvidia)
     s.applyGraphicsPreset('steady-30')
     assert.equal(s.values.frame_rate, '30')
-    assert.equal(s.values.reflex, 'off')
+    assert.equal(s.values.reflex, nvidia ? 'on' : undefined)
+    assert.equal(s.values.frame_warp, nvidia ? 'on' : undefined)
     assert.equal(s.values.frame_generation, 'off')
     assert.equal(s.config.launch.holdFrameRate, true)
     assert.equal(s.graphicsPresets().find(s.matchesPreset).id, 'steady-30')
     s.applyGraphicsPreset('original')
     assert.equal(s.config.launch.holdFrameRate, false)
     assert.equal(s.values.frame_rate, undefined)
-    assert.equal(s.values.reflex, undefined)
+    assert.equal(s.values.frame_warp, undefined)
   }
 })
 

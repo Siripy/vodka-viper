@@ -46,7 +46,7 @@ fn sleep_spin_split(wait: Duration) -> (Duration, Duration) {
 
 /// Hybrid sleep + `SPIN_MARGIN` spin tail wait; returns immediately when
 /// `wait` is zero.
-fn sleep_then_spin(wait: Duration) {
+pub(crate) fn sleep_then_spin(wait: Duration) {
     if wait.is_zero() {
         return;
     }
@@ -80,6 +80,8 @@ struct FrameClock {
     /// followed (`crate::cadence`).
     asked: Option<Duration>,
     refresh: Duration,
+    /// How far ahead of a refresh the ticks stand, while it is followed.
+    lead: Duration,
     mip_sample: Option<mip_limits::Sample>,
 }
 
@@ -89,9 +91,10 @@ static CLOCK: Mutex<FrameClock> = Mutex::new(FrameClock {
     live: None,
     asked: None,
     refresh: Duration::ZERO,
+    lead: Duration::from_millis(4),
     mip_sample: None,
 });
-/// The refreshes a present stays for ([`refreshes`]).
+/// The refreshes a frame stays for ([`refreshes`]).
 static REFRESHES: AtomicU32 = AtomicU32::new(1);
 static FRAME: AtomicU64 = AtomicU64::new(0);
 
@@ -157,6 +160,33 @@ impl FrameClock {
         clock.interval = interval;
     }
 
+    /// Moves the ticks a little towards their place ahead of the screen's
+    /// refreshes, one of which was at `refreshed`.
+    fn align(&mut self, refreshed: Instant) {
+        let Some((refresh, _)) = self.on_screen_now() else { return };
+        let Some(clock) = self.timer.as_mut() else { return };
+        let refresh = refresh.as_nanos() as i128;
+        let since = match refreshed.checked_duration_since(clock.start) {
+            Some(d) => d.as_nanos() as i128,
+            None => -(clock.start.duration_since(refreshed).as_nanos() as i128),
+        };
+        let off = (since - self.lead.as_nanos() as i128).rem_euclid(refresh);
+        // the nearer way round, at most a quarter of a millisecond a frame
+        let off = if off > refresh / 2 { off - refresh } else { off };
+        let by = Duration::from_nanos(off.unsigned_abs().min(250_000) as u64);
+        if off >= 0 {
+            clock.start += by;
+        } else if let Some(start) = clock.start.checked_sub(by) {
+            clock.start = start;
+        }
+    }
+
+    /// The screen's refresh time and the interval made of them, while the
+    /// clock follows the screen.
+    fn on_screen_now(&self) -> Option<(Duration, Duration)> {
+        crate::cadence::lock(self.asked?, self.refresh).map(|(_, time)| (self.refresh, time))
+    }
+
     fn effective_interval_us(&self, asked_us: u32, frame: u64) -> Duration {
         if let Some((interval, until)) = self.live && frame <= until {
             return interval;
@@ -205,7 +235,23 @@ pub(crate) fn follow_screen(refresh: Duration) {
     clock().follow(refresh);
 }
 
-/// The refreshes a present stays for while the clock follows the screen,
+/// A refresh of the screen was at `refreshed`: the ticks keep their place
+/// ahead of them.
+pub(crate) fn align(refreshed: Instant) {
+    clock().align(refreshed);
+}
+
+/// The refresh time and the clock's interval, while it follows the screen.
+pub(crate) fn on_screen() -> Option<(Duration, Duration)> {
+    clock().on_screen_now()
+}
+
+/// The ticks stand `lead` ahead of a refresh from now on.
+pub(crate) fn lead(lead: Duration) {
+    clock().lead = lead;
+}
+
+/// The refreshes a frame stays for while the clock follows the screen,
 /// else 1.
 pub(crate) fn refreshes() -> u32 {
     REFRESHES.load(Ordering::Relaxed)
@@ -322,6 +368,10 @@ pub(crate) extern "system" fn wait(
     let wait_us = wait.min(limit).as_micros() as u64;
     crate::framewaits::slept(wait_us);
     crate::host::note_hitch_us(crate::host::HITCH_FRAME_WAIT, wait_us);
+    // The wait before a present (the origin event is polled).
+    if !poll && !origin {
+        crate::cadence::waited(Duration::from_micros(wait_us));
+    }
     let hr = if wait > limit {
         sleep_then_spin(limit);
         TIMEOUT
@@ -448,6 +498,29 @@ mod tests {
         // a screen without whole refreshes for it gives the cap back
         clock.follow(Duration::from_nanos(6_944_444));
         assert_eq!(clock.timer.as_ref().unwrap().interval, thirty);
+    }
+
+    #[test]
+    fn ticks_come_to_stand_ahead_of_the_refreshes() {
+        let refresh = Duration::from_nanos(16_683_350);
+        let mut clock = FrameClock::default();
+        clock.restart(Duration::from_micros(33_333));
+        let began = clock.timer.as_ref().unwrap().start;
+        // no screen measured: nothing moves
+        clock.align(began + Duration::from_millis(9));
+        assert_eq!(clock.timer.as_ref().unwrap().start, began);
+        clock.follow(refresh);
+        clock.lead = Duration::from_millis(3);
+        for (ahead, lead) in [(9, 3), (16, 3), (1, 12)] {
+            clock.lead = Duration::from_millis(lead);
+            let refreshed = clock.timer.as_ref().unwrap().start + Duration::from_millis(ahead);
+            for k in 0..60u32 {
+                clock.align(refreshed + refresh * k);
+            }
+            let tick = clock.timer.as_ref().unwrap().start;
+            let to = (refreshed + refresh * 100 - tick).as_nanos() % refresh.as_nanos();
+            assert!(to.abs_diff(u128::from(lead) * 1_000_000) < 1_000, "{ahead} {lead}: {to}");
+        }
     }
 
     #[test]

@@ -1533,6 +1533,9 @@ fn presents_landed(last: u64) {
             break;
         }
         p.flying.pop_front();
+        if p.flying.is_empty() {
+            crate::cadence::landed(since.elapsed());
+        }
         let us = since.elapsed().as_micros() as u64;
         p.land = (p.land.0 + 1, p.land.1 + us, p.land.2.max(us));
     }
@@ -15423,18 +15426,15 @@ fn swap_format(format: DXGI_FORMAT) -> Option<DXGI_FORMAT> {
 const BUFFERS: u32 = 2;
 
 fn buffers() -> u32 {
-    let buffers = if !crate::xefg::on() && crate::streamline::active() {
+    if !crate::xefg::on() && crate::streamline::active() {
         crate::streamline::buffers()
     } else {
         BUFFERS
-    };
-    // One frame on the screen, one waiting for its refresh, one being made:
-    // a long frame then uses up the waiting one instead of being seen.
-    if steady() { buffers.max(3) } else { buffers }
+    }
 }
 
-/// Whether presents are held to the cap on the screen's refreshes
-/// (`LARP_HOLD_FPS` with VSync, `crate::cadence`).
+/// Whether the cap is held on the screen's refreshes (`LARP_HOLD_FPS` with
+/// VSync, `crate::cadence`). Frame generation paces its own presents.
 fn steady() -> bool {
     crate::hold::on() && vsync_requested() && !crate::xefg::on()
 }
@@ -15455,6 +15455,15 @@ fn follow_screen(swap_chain: &IDXGISwapChain3) {
     // tell at first and after a change of the screen's mode.
     if unsafe { swap_chain.GetFrameStatistics(&mut told) }.is_err() || told.SyncQPCTime <= 0 {
         return;
+    }
+    let mut now = 0i64;
+    // SAFETY: a plain query into a local.
+    unsafe { windows_sys::Win32::System::Performance::QueryPerformanceCounter(&mut now) };
+    let ago = u128::from(now.saturating_sub(told.SyncQPCTime).max(0) as u64) * 1_000_000_000 / u128::from(per_second);
+    if ago < 500_000_000
+        && let Some(refreshed) = std::time::Instant::now().checked_sub(std::time::Duration::from_nanos(ago as u64))
+    {
+        crate::frame::align(refreshed);
     }
     let at = (told.SyncQPCTime as u128 * 1_000_000_000 / u128::from(per_second)) as u64;
     let found = SCREEN.lock().unwrap_or_else(|e| e.into_inner()).take(told.SyncRefreshCount, at);
@@ -15788,7 +15797,7 @@ impl Meter {
             if crate::hold::on() && crate::dlssfg::generated_each() == 0 && !crate::pipeline::startup_active() {
                 crate::hold::frame(
                     std::time::Duration::from_micros(dt_us.into()),
-                    std::time::Duration::from_micros(h_us[HITCH_FRAME_WAIT] + h_us[HITCH_PRESENT]),
+                    std::time::Duration::from_micros(h_us[HITCH_FRAME_WAIT] + h_us[HITCH_PRESENT]) + crate::cadence::held(),
                     crate::frame::clock_interval(),
                 );
             }
@@ -16498,11 +16507,8 @@ impl Host {
                 if xefg {
                     crate::xefg::before_present();
                 }
-                let (mut sync_interval, flags) = present_params();
+                let (sync_interval, flags) = present_params();
                 let steady = sync_interval != 0 && steady();
-                if steady {
-                    sync_interval = crate::frame::refreshes();
-                }
                 let present_t0 = std::time::Instant::now();
                 presented(p.swap_chain.Present(sync_interval, flags));
                 note_hitch_us(HITCH_PRESENT, present_t0.elapsed().as_micros() as u64);
