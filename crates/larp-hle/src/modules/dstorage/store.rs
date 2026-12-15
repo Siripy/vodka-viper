@@ -140,6 +140,8 @@ struct Store {
     pending: AtomicU64,
     dropped: AtomicU64,
     over_cap: AtomicU64,
+    /// VIper: marks what is read of the data file ([`super::warm`]).
+    heat: OnceLock<std::sync::Arc<super::warm::Heat>>,
 }
 
 impl Store {
@@ -159,6 +161,13 @@ impl Store {
             pending: AtomicU64::new(0),
             dropped: AtomicU64::new(0),
             over_cap: AtomicU64::new(0),
+            heat: OnceLock::new(),
+        }
+    }
+
+    fn touch(&self, at: u64, len: u64) {
+        if let Some(heat) = self.heat.get() {
+            heat.touch(at, len);
         }
     }
 
@@ -248,6 +257,17 @@ pub(crate) fn open(dir: PathBuf) {
         .name("dstorage store".into())
         .spawn(move || match load(store, &dir) {
             Ok(files) => {
+                let data = &store.data;
+                let heat = super::warm::opened(
+                    &data.to_string_lossy().to_lowercase(),
+                    files.data_end,
+                    0,
+                    Some(store.cap),
+                    || open_data(data),
+                );
+                if let Some(heat) = heat {
+                    let _ = store.heat.set(heat);
+                }
                 store.state.store(READY, Release);
                 write(store, files);
             }
@@ -553,6 +573,7 @@ fn append_batch(
     }
 
     write_all_at(&files.index, index_buf, files.index_end)?;
+    store.touch(files.data_end, next_data_end - files.data_end);
     files.data_end = next_data_end;
     files.index_end += index_buf.len() as u64;
     let stored_count = committed.len() as u64;
@@ -649,6 +670,16 @@ impl FileId {
     }
 }
 
+impl FileId {
+    /// The marks of what is streamed from this file ([`super::warm`]).
+    pub(super) fn heat(
+        &self,
+        reader: impl FnOnce() -> Option<std::fs::File>,
+    ) -> Option<std::sync::Arc<super::warm::Heat>> {
+        super::warm::opened(&self.path, self.size, self.time, None, reader)
+    }
+}
+
 fn fnv(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, &b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
 }
@@ -722,6 +753,15 @@ pub(crate) fn wanted<'a>(request: &Request, file: Option<&'a FileId>) -> Option<
     })
 }
 
+/// A reading handle of its own on the data file.
+fn open_data(path: &Path) -> Option<std::fs::File> {
+    OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+        .open(path)
+        .ok()
+}
+
 /// Per-thread reader handle for cache hits.
 struct Reader {
     open: Option<(PathBuf, std::fs::File)>,
@@ -735,12 +775,7 @@ impl Reader {
     fn file_for(&mut self, path: &Path) -> Option<&std::fs::File> {
         let matches = self.open.as_ref().is_some_and(|(p, _)| p == path);
         if !matches {
-            self.open = OpenOptions::new()
-                .read(true)
-                .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
-                .open(path)
-                .ok()
-                .map(|file| (path.to_path_buf(), file));
+            self.open = open_data(path).map(|file| (path.to_path_buf(), file));
         }
         self.open.as_ref().map(|(_, file)| file)
     }
@@ -860,6 +895,8 @@ impl Wanted<'_> {
             let mut reader = cell.borrow_mut();
             let file = reader.file_for(&store.data).ok_or(Unread::NoReader)?;
             let mut record = Scratch::read(need).map_err(|_| Unread::NoReader)?;
+            store.touch(loc.offset, need as u64);
+            let _reading = super::warm::Reading::begin();
             read_all_at(file, &mut record, loc.offset).map_err(|_| Unread::Bad)?;
             Ok(record)
         })?;

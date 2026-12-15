@@ -301,8 +301,9 @@ pub(crate) fn adaptive_drop(level: u32, band: u32) -> u32 {
 /// Stepped once a frame: up one level after [`RAISE_FRAMES`] frames in a row
 /// with refusals the elastic budget cannot absorb or below the card's
 /// [pressure floor](Figures::pressure_floor). Down one after a calm of
-/// [`LOWER_FRAMES`] frames (no refusals, the pool under nine tenths of its
-/// budget, pressure above the card's floor), the calm
+/// [`LOWER_FRAMES`] frames (no refusals, pressure above the card's floor; the
+/// title keeps its pool full as a cache, so a full pool that takes what it
+/// asks for is calm: Dr.Jumbled, larpcity/larp #6865), the calm
 /// asked for doubling each time a lowering is undone soon after
 /// ([`BOUNCE_FRAMES`]), up to [`MOST_BOUNCES`] doublings. A card with room
 /// stays at level 0: nothing changes there.
@@ -325,8 +326,6 @@ pub(crate) struct Pressure {
 pub(crate) struct Sample {
     /// Refusals remaining after accounting for an increase in the pool budget.
     pub(crate) refused: u64,
-    /// The pool's use in thousandths of its budget.
-    pub(crate) pool_milli: u64,
     /// The level the card alone asks for, or zero without a usable budget.
     pub(crate) card_floor: u32,
 }
@@ -370,7 +369,7 @@ impl Pressure {
             return None;
         }
         self.hot = 0;
-        if s.pool_milli >= 900 || self.level == floor {
+        if self.level == floor {
             self.calm = 0;
             return None;
         }
@@ -468,9 +467,8 @@ pub(crate) fn pressure_tick(frame: u64) {
     let refused = delta.budget.saturating_add(delta.space);
     let next_budget = card.and_then(|f| crate::pager::elastic_tick(f.used, texture_heap_room(), f.target(), delta.budget));
     let card_floor = card.as_ref().map_or(0, Figures::pressure_floor);
-    let pool_milli = if budget == 0 { 0 } else { (u128::from(used) * 1000 / u128::from(budget)) as u64 };
     let shortage = shortage(refused, delta.space, budget, next_budget);
-    if let Some(level) = p.step(Sample { refused: shortage, pool_milli, card_floor }) {
+    if let Some(level) = p.step(Sample { refused: shortage, card_floor }) {
         PRESSURE_LEVEL.store(u64::from(level), Relaxed);
         tracing::info!(
             level,
@@ -898,8 +896,8 @@ mod tests {
     }
 
     // LarpCity PR #5691: the streaming pressure.
-    const PRESSED: Sample = Sample { refused: 1000, pool_milli: 1000, card_floor: 0 };
-    const CALM: Sample = Sample { refused: 0, pool_milli: 700, card_floor: 0 };
+    const PRESSED: Sample = Sample { refused: 1000, card_floor: 0 };
+    const CALM: Sample = Sample { refused: 0, card_floor: 0 };
     const OVER_TARGET: Sample = Sample { card_floor: CARD_OVER_MOST, ..CALM };
 
     fn run(p: &mut Pressure, s: Sample, frames: u32) -> Vec<u32> {
@@ -929,7 +927,6 @@ mod tests {
     fn a_card_with_room_is_never_thinned() {
         let mut p = Pressure::default();
         assert!(run(&mut p, CALM, 10_000).is_empty());
-        assert!(run(&mut p, Sample { pool_milli: 950, ..CALM }, 10_000).is_empty());
         assert_eq!(p.level, 0);
     }
 
@@ -986,13 +983,23 @@ mod tests {
         assert_eq!(run(&mut p, PRESSED, RAISE_FRAMES * MOST_PRESSURE), [1, 2, 3, 4]);
         // Held at the most.
         assert!(run(&mut p, PRESSED, 1000).is_empty());
-        // A full pool that takes what it asks for holds the level.
-        assert!(run(&mut p, Sample { pool_milli: 990, ..CALM }, 10_000).is_empty());
         assert_eq!(run(&mut p, CALM, LOWER_FRAMES - 1), Vec::<u32>::new());
         assert_eq!(run(&mut p, CALM, 1), [3]);
         // The card past its target presses as refusals do.
         let mut q = Pressure::default();
         assert_eq!(run(&mut q, OVER_TARGET, RAISE_FRAMES), [1]);
+    }
+
+    /// After a burst of loads the detail comes back, though the pool stays full.
+    #[test]
+    fn calm_lowers_one_level_per_calm_down_to_zero() {
+        let mut p = Pressure::default();
+        assert_eq!(run(&mut p, PRESSED, RAISE_FRAMES * MOST_PRESSURE), [1, 2, 3, 4]);
+        for level in (0..MOST_PRESSURE).rev() {
+            assert!(run(&mut p, CALM, LOWER_FRAMES - 1).is_empty());
+            assert_eq!(run(&mut p, CALM, 1), [level]);
+        }
+        assert!(run(&mut p, CALM, 10_000).is_empty());
     }
 
     #[test]
@@ -1013,7 +1020,7 @@ mod tests {
         assert_eq!(run(&mut p, OVER_TARGET, 100_000), (1..=CARD_OVER_MOST).collect::<Vec<_>>());
         // Refusals raise past it; the card past its target alone then
         // lowers back to its most, not below.
-        let hot = Sample { refused: 5, pool_milli: 1000, ..OVER_TARGET };
+        let hot = Sample { refused: 5, ..OVER_TARGET };
         assert_eq!(run(&mut p, hot, RAISE_FRAMES * 2), [3, 4]);
         let levels = run(&mut p, OVER_TARGET, 1_000_000);
         assert_eq!(levels.last(), Some(&CARD_OVER_MOST));

@@ -1304,6 +1304,12 @@ mod created;
 pub(crate) mod host;
 pub(crate) mod samplers;
 mod make;
+
+/// Installed memory in GiB, rounded down.
+pub(crate) fn total_ram_gib() -> Option<u64> {
+    make::total_ram_gib()
+}
+
 mod manifest;
 
 pub use host::compiler_guard::with_offline_shader;

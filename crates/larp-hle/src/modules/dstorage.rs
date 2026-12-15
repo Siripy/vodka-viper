@@ -41,6 +41,7 @@ mod inflate_cache;
 mod scratch;
 mod stats;
 mod store;
+mod warm;
 
 use scratch::Scratch;
 use stats::{Phase, Served, Stamp};
@@ -163,7 +164,12 @@ extern "system" fn open_file(_: Factory, path: *const u16, iid: *const Guid, out
     // SAFETY: a handle we just opened and nobody else owns.
     let file = unsafe { std::fs::File::from_raw_handle(handle) };
     let id = store::FileId::of(&name, &file);
-    let file = Instance::create(Object::new("dstorage file", &FILE_VTABLE), File::new(file, id));
+    let mut file = File::new(file, id);
+    file.heat = file
+        .id
+        .as_ref()
+        .and_then(|id| id.heat(|| file.reopen()));
+    let file = Instance::create(Object::new("dstorage file", &FILE_VTABLE), file);
     put(out, file)
 }
 
@@ -313,6 +319,8 @@ struct File {
     /// What the decoded-result store knows it by (`None`: its size and
     /// time could not be read; nothing of it is stored).
     id: Option<store::FileId>,
+    /// VIper: marks what is read of it, for the next start ([`warm`]).
+    heat: Option<Arc<warm::Heat>>,
 }
 
 impl File {
@@ -327,6 +335,7 @@ impl File {
             readers: Mutex::new(Vec::new()),
             no_readers: AtomicBool::new(false),
             id,
+            heat: None,
         }
     }
 
@@ -532,20 +541,25 @@ struct Job {
 // SAFETY: as for `Lane`.
 unsafe impl Send for Job {}
 
+/// The PC's memory and what of it is free, in bytes.
 #[cfg(windows)]
-fn total_ram_gib() -> Option<u64> {
+fn ram_bytes() -> Option<(u64, u64)> {
     use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
     let mut mem = MEMORYSTATUSEX {
         dwLength: size_of::<MEMORYSTATUSEX>() as u32,
         ..Default::default()
     };
     // SAFETY: `dwLength` is initialized to the struct size and Windows fills the buffer.
-    (unsafe { GlobalMemoryStatusEx(&mut mem) } != 0).then_some(mem.ullTotalPhys >> 30)
+    (unsafe { GlobalMemoryStatusEx(&mut mem) } != 0).then_some((mem.ullTotalPhys, mem.ullAvailPhys))
 }
 
 #[cfg(not(windows))]
-fn total_ram_gib() -> Option<u64> {
+fn ram_bytes() -> Option<(u64, u64)> {
     None
+}
+
+fn total_ram_gib() -> Option<u64> {
+    ram_bytes().map(|(total, _)| total >> 30)
 }
 
 /// Physical-RAM worker tiers matching `larp_gpu::pipeline::make::memory_cap`.
@@ -715,6 +729,7 @@ impl Scheduler {
 /// Keeps BCPack requests' decoded bytes in `dir` (a folder of the cache)
 /// across runs ([`store`]).
 pub fn use_cache(dir: std::path::PathBuf) {
+    warm::open(&dir, ram_bytes);
     store::open(dir);
 }
 
@@ -1843,6 +1858,10 @@ fn read_from(request: &Request, out: &mut [u8]) -> Result<(), HRESULT> {
     }
     // SAFETY: a file object we created; the title keeps it open.
     let entry = &unsafe { &*request.source.cast::<Instance<File>>() }.state;
+    if let Some(heat) = &entry.heat {
+        heat.touch(request.offset, out.len() as u64);
+    }
+    let _reading = warm::Reading::begin();
     let result = read_exact_at(entry.reader(), out, request.offset);
     result.map_err(|(done, hr)| fail_with_read(request, hr, "reading the source", Some(done)))
 }
