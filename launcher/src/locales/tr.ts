@@ -1362,4 +1362,7 @@ export default {
   "Smooth": "Akıcı",
   "Max FPS": "En yüksek FPS",
   "{0} effects reduced": "{0} efekt azaltıldı",
+  "Steady frame rate": "Sabit kare hızı",
+  "Holds the FPS cap evenly on your screen and reduces draw distance and crowds when a place is too heavy. Uses VSync and adds input delay.": "FPS sınırını ekranınızda düzenli tutar ve bir yer çok ağır olduğunda çizim mesafesini ve kalabalığı azaltır. VSync kullanır ve giriş gecikmesini artırır.",
+  "Steady 30": "Sabit 30",
 } satisfies Record<string, string>

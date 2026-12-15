@@ -89,6 +89,7 @@ pub(super) const MANAGED_LARP_ENV_KEYS: &[&str] = &[
     "LARP_MODS_DIR",
     "LARP_NO_TEARING",
     "LARP_VSYNC",
+    "LARP_HOLD_FPS",
     "LARP_ASYNC_COMPUTE",
     "LARP_WEATHER_FIX",
     "LARP_RAIN_FIX",
@@ -428,8 +429,12 @@ pub(super) fn build(
     if !launch.allow_tearing {
         child.env("LARP_NO_TEARING", "1");
     }
-    if launch.vsync {
+    // Holding the frame rate on the screen's refreshes needs VSync.
+    if launch.vsync || launch.hold_frame_rate {
         child.env("LARP_VSYNC", "1");
+    }
+    if launch.hold_frame_rate {
+        child.env("LARP_HOLD_FPS", "1");
     }
     if !launch.async_compute {
         child.env("LARP_ASYNC_COMPUTE", "0");

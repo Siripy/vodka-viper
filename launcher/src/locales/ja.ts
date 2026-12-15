@@ -1524,4 +1524,7 @@ export default {
   "Smooth": "なめらか",
   "Max FPS": "最大FPS",
   "{0} effects reduced": "{0}個のエフェクトを軽減",
+  "Steady frame rate": "フレームレート安定化",
+  "Holds the FPS cap evenly on your screen and reduces draw distance and crowds when a place is too heavy. Uses VSync and adds input delay.": "FPS上限を画面に合わせて均一に保ち、負荷の高い場所では描画距離と群衆を減らします。VSyncを使用し、入力遅延が増えます。",
+  "Steady 30": "安定30",
 } satisfies Record<string, string>

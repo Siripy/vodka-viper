@@ -35,10 +35,11 @@ const lowest: Values = {
 
 const profiles: {
   id: string, label: string, console: string, mode: string, texture: string, draw: string, density: string, blur: string
-  native?: boolean, extra?: Values
+  native?: boolean, steady?: boolean, extra?: Values
 }[] = [
   // VIper: the game's own picture. No replacement upscaler, no generated frames.
   { id: 'original', label: 'Original look', console: 'series-s', mode: 'off', texture: 'full', draw: '100%', density: '100%', blur: 'default' },
+  { id: 'steady-30', label: 'Steady 30', console: 'series-s', mode: 'quality', texture: 'full', draw: '100%', density: '80%', blur: 'default', native: true, steady: true, extra: lighter },
   { id: 'smooth', label: 'Smooth', console: 'series-s', mode: 'quality', texture: 'full', draw: '100%', density: '80%', blur: 'default', native: true, extra: lighter },
   { id: 'max-fps', label: 'Max FPS', console: 'series-s', mode: 'performance', texture: '1 level down', draw: '60%', density: '50%', blur: 'off', native: true, extra: lowest },
   { id: 'performance', label: 'Performance', console: 'series-s', mode: 'performance', texture: '1 level down', draw: '80%', density: '65%', blur: 'off' },
@@ -82,6 +83,12 @@ function graphicsPresets() {
       delete launch.useMfgUnlocker
     }
     Object.assign(settings, profile.extra)
+    if (profile.steady) {
+      // Reflex keeps no frame waiting, which is what covers a long one here.
+      Object.assign(launch, { holdFrameRate: true })
+      Object.assign(settings, { frame_rate: '30', reflex: 'off' })
+      for (const [key] of presetOverrides()) delete settings[key]
+    }
     launch.console = profile.console
     Object.assign(settings, {
       texture_detail: profile.texture, draw_scale: profile.draw, crowd_density: profile.density,
@@ -92,7 +99,7 @@ function graphicsPresets() {
       profile.console === 'series-s' ? 'Series S' : 'Series X',
       ...(original ? [t('Game Default (TAAU)'), t('Frame generation off')] : presetOverrides().length
         ? [upscalingPresetLabel(nvidia, profile.mode)]
-        : profile.native ? [`${nvidia ? 'DLSS' : 'FSR'} ${mode}`, t('Frame generation off'), t('{0} effects reduced', String(Object.keys(profile.extra ?? {}).length))]
+        : profile.native ? [`${nvidia ? 'DLSS' : 'FSR'} ${mode}`, t('Frame generation off'), t('{0} effects reduced', String(Object.keys(profile.extra ?? {}).length)), ...(profile.steady ? [t('Steady frame rate')] : [])]
         : [t('{0} {1} + {0} FG 2×', nvidia ? 'DLSS' : 'FSR', mode), ...(nvidia ? [t('Reflex and MFG-Unlocker on')] : [])]),
       t('Textures {0}', formatChoiceLabel(profile.texture)),
       t('Draw distance {0}', profile.draw), t('Crowds and traffic {0}', profile.density),
@@ -122,13 +129,18 @@ function matchesPreset({ launch, settings }: GraphicsPreset): boolean {
 }
 
 function applyPreset({ launch, settings }: GraphicsPreset, label: string, whole = false): void {
+  const restored: Values = {}
+  if (whole && !launch.holdFrameRate && state.config.launch.holdFrameRate) {
+    launch = { ...launch, holdFrameRate: false }
+    if (settingValue('frame_rate') === '30') restored.frame_rate = 'default'
+    if (settingValue('reflex') === 'off') restored.reflex = 'default'
+  }
   if (Object.keys(launch).length) {
     Object.assign(state.config.launch, launch)
     void saveConfig().catch(() => undefined) // saveConfig reports the error.
   }
   // Leaving an FPS preset restores the effects it reduced. Values the player
   // chose, which differ from the preset's, stay.
-  const restored: Values = {}
   for (const [key, value] of whole ? Object.entries(lowest) : []) {
     if (!(key in settings) && settingValue(key) === value) restored[key] = 'default'
   }

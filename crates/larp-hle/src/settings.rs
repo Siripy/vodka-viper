@@ -840,9 +840,18 @@ fn is_draw_scale_controlled(key: &str) -> bool {
 }
 
 fn draw_scale_value(opts: &[Opt]) -> Option<f64> {
-    opts.iter()
-        .find(|o| o.def.target == Target::DrawScale)
-        .and_then(Opt::written)
+    let asked = opts.iter().find(|o| o.def.target == Target::DrawScale).and_then(Opt::written);
+    // (kept up from the first apply on, where the title's own values are
+    // taken, so that a step never builds on the last one)
+    if larp_gpu::hold::on() { Some(held(asked, HELD.load(Ordering::Relaxed))) } else { asked }
+}
+
+/// The step of `larp_gpu::hold` the title's settings were last given at.
+static HELD: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// The draw distance scale asked for, at a step of `larp_gpu::hold`.
+fn held(asked: Option<f64>, step: u32) -> f64 {
+    asked.unwrap_or(1.0) * f64::from(larp_gpu::hold::scale(step))
 }
 
 /// Scales un-overridden draw-distance fields (`lod_scale`, `grass_lod`,
@@ -1156,7 +1165,10 @@ pub unsafe fn updating(manager: usize) {
 pub unsafe fn asking(manager: usize) {
     #[cfg(feature = "diagnostics")]
     count::asked();
-    if !QUEUED.load(Ordering::Acquire) {
+    // Long frames in a row ask for less detail, room for more.
+    let step = larp_gpu::hold::step();
+    let stepped = HELD.load(Ordering::Relaxed) != step;
+    if !QUEUED.load(Ordering::Acquire) && !stepped {
         return;
     }
     #[cfg(feature = "diagnostics")]
@@ -1184,7 +1196,12 @@ pub unsafe fn asking(manager: usize) {
     };
     let mut given = Vec::new();
     let mut live_frame_rate = None;
-    let mut recalc_draw_scale = false;
+    let mut recalc_draw_scale = stepped;
+    if stepped {
+        HELD.store(step, Ordering::Relaxed);
+        crate::population::hold(larp_gpu::hold::scale(step));
+        given.push(format!("detail held at {:.0}%", larp_gpu::hold::scale(step) * 100.0));
+    }
     for o in &mut s.opts {
         let Some(pick) = o.queued.take() else {
             continue;

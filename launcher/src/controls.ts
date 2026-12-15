@@ -178,6 +178,12 @@ export const launchFields: LaunchFieldMeta[] = [
     control: 'toggle',
   },
   {
+    key: 'holdFrameRate',
+    label: 'Steady frame rate',
+    description: 'Holds the FPS cap evenly on your screen and reduces draw distance and crowds when a place is too heavy. Uses VSync and adds input delay.',
+    control: 'toggle',
+  },
+  {
     key: 'gameLanguage',
     label: 'Game Language',
     description: '',
@@ -475,6 +481,7 @@ export const graphicsTabFields: string[] = [
   'ultrawide',
   'allowTearing',
   'vsync',
+  'holdFrameRate',
   'frame_rate',
   'gamma',
   'perfOverlay',

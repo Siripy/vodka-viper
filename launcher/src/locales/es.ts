@@ -1362,4 +1362,7 @@ export default {
   "Smooth": "Fluido",
   "Max FPS": "FPS máximos",
   "{0} effects reduced": "{0} efectos reducidos",
+  "Steady frame rate": "Fotogramas estables",
+  "Holds the FPS cap evenly on your screen and reduces draw distance and crowds when a place is too heavy. Uses VSync and adds input delay.": "Mantiene el límite de FPS de forma uniforme en tu pantalla y reduce la distancia de dibujado y las multitudes cuando una zona es demasiado exigente. Usa VSync y aumenta el retardo de entrada.",
+  "Steady 30": "30 estables",
 } satisfies Record<string, string>

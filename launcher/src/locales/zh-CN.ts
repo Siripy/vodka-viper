@@ -1559,4 +1559,7 @@ export default {
   "Smooth": "流畅",
   "Max FPS": "最高帧率",
   "{0} effects reduced": "已降低 {0} 项特效",
+  "Steady frame rate": "稳定帧率",
+  "Holds the FPS cap evenly on your screen and reduces draw distance and crowds when a place is too heavy. Uses VSync and adds input delay.": "让 FPS 上限与屏幕刷新保持均匀，并在负载过高的地方降低绘制距离和人群密度。使用 VSync，会增加输入延迟。",
+  "Steady 30": "稳定 30",
 } satisfies Record<string, string>

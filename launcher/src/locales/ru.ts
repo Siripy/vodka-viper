@@ -1614,4 +1614,7 @@ export default {
   "Smooth": "Плавный",
   "Max FPS": "Максимум FPS",
   "{0} effects reduced": "Снижено эффектов: {0}",
+  "Steady frame rate": "Стабильная частота кадров",
+  "Holds the FPS cap evenly on your screen and reduces draw distance and crowds when a place is too heavy. Uses VSync and adds input delay.": "Равномерно удерживает предел FPS на экране и уменьшает дальность прорисовки и толпы в тяжёлых местах. Использует VSync и увеличивает задержку ввода.",
+  "Steady 30": "Стабильные 30",
 } satisfies Record<string, string>

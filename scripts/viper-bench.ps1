@@ -94,6 +94,18 @@ $report.Add("Typical FPS: $(Format (1000 * $frames / $median)) (median frame $(F
 $report.Add("Slowest 1% FPS: $(Format (1000 * $frames / $p99)) (average of each few seconds' 99th percentile)")
 $report.Add("Longest frame: $(Format $longest) ms")
 
+# Frames that missed the cap, and what each mostly waited for.
+$long = 0; $why = @{}
+for ($i = $first; $i -lt $lines.Count; $i++) {
+    if ($lines[$i] -notmatch 'long frames: (\d+) of \d+: (.+)$') { continue }
+    $long += [int]$Matches[1]
+    foreach ($item in $Matches[2] -split ', ') {
+        if ($item -match '^(.+) (\d+)$') { $why[$Matches[1]] += [int]$Matches[2] }
+    }
+}
+$report.Add("Long frames: $long$(if ($long) { ' (' + (($why.GetEnumerator() | Sort-Object Value -Descending | ForEach-Object { "$($_.Key) $($_.Value)" }) -join ', ') + ')' })")
+$steady = $lines | Select-String '(steady frame rate: the screen|frame rate held: ).*' | Select-Object -Last 3
+foreach ($line in $steady) { $report.Add("Steady: $($line.Matches[0].Value)") }
 $halves = $lines | Select-String 'compute shaders run as two halves: .*' | Select-Object -Last 1
 if ($halves) { $report.Add("Shaders: $($halves.Matches[0].Value)") }
 

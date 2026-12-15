@@ -1800,6 +1800,51 @@ fn hitch_threshold_us() -> u64 {
     })
 }
 
+/// The time past which a frame counts as long: `LARP_HITCH_MS`, or without it
+/// 1.4 intervals of the cap, at least 45 and at most 65 ms. At 30 frames a
+/// second 65 ms alone would pass over every single frame dropped.
+fn hitch_limit_us(interval: std::time::Duration) -> u64 {
+    static ASKED: OnceLock<bool> = OnceLock::new();
+    let most = hitch_threshold_us();
+    if most == 0 || *ASKED.get_or_init(|| std::env::var_os("LARP_HITCH_MS").is_some()) {
+        return most;
+    }
+    (interval.as_micros() as u64 * 7 / 5).clamp(45_000, most)
+}
+
+/// What a long frame mostly waited for.
+const LATE_WHY: [&str; 6] =
+    ["shader pipelines", "the graphics card", "preparing GPU work", "memory uploads", "showing the picture", "the game itself"];
+
+/// Which of [`LATE_WHY`] a frame's samples name: the largest of them that is
+/// at least a fifth of a frame at 30 a second.
+fn late_why(us: &[u64; 10]) -> usize {
+    let parts = [
+        us[HITCH_PSO_WAIT],
+        us[HITCH_GPU_WAIT],
+        us[HITCH_PREP].max(us[HITCH_PRE_PREP]).max(us[HITCH_THIN_WAIT]),
+        us[HITCH_HEAPFEED],
+        us[HITCH_PRESENT].max(us[HITCH_DLSSFG]),
+    ];
+    let (most, at) = parts.iter().zip(0..).max_by_key(|(us, _)| **us).unwrap_or((&0, 5));
+    if *most >= 6_500 { at } else { 5 }
+}
+
+#[test]
+fn long_frames_are_counted_by_the_cap_and_named_by_their_longest_wait() {
+    let ms = std::time::Duration::from_micros;
+    if std::env::var_os("LARP_HITCH_MS").is_none() {
+        assert_eq!([50_000, 33_333, 25_000, 16_667].map(|us| hitch_limit_us(ms(us))), [65_000, 46_666, 45_000, 45_000]);
+    }
+    let mut us = [0; 10];
+    us[HITCH_FRAME_WAIT] = 20_000;
+    assert_eq!(LATE_WHY[late_why(&us)], "the game itself");
+    us[HITCH_GPU_WAIT] = 9_000;
+    assert_eq!(LATE_WHY[late_why(&us)], "the graphics card");
+    us[HITCH_PSO_WAIT] = 30_000;
+    assert_eq!(LATE_WHY[late_why(&us)], "shader pipelines");
+}
+
 /// Called first by each of the layer's frame threads: the relay, its
 /// helper and the lander, the memory value watcher, the shadow refresh
 /// workers, the texture thread, the frame pacer. The layer's other
@@ -15378,10 +15423,51 @@ fn swap_format(format: DXGI_FORMAT) -> Option<DXGI_FORMAT> {
 const BUFFERS: u32 = 2;
 
 fn buffers() -> u32 {
-    if !crate::xefg::on() && crate::streamline::active() {
+    let buffers = if !crate::xefg::on() && crate::streamline::active() {
         crate::streamline::buffers()
     } else {
         BUFFERS
+    };
+    // One frame on the screen, one waiting for its refresh, one being made:
+    // a long frame then uses up the waiting one instead of being seen.
+    if steady() { buffers.max(3) } else { buffers }
+}
+
+/// Whether presents are held to the cap on the screen's refreshes
+/// (`LARP_HOLD_FPS` with VSync, `crate::cadence`).
+fn steady() -> bool {
+    crate::hold::on() && vsync_requested() && !crate::xefg::on()
+}
+
+/// The screen's refresh, measured from what `swap_chain` tells after a
+/// present ([`steady`]).
+fn follow_screen(swap_chain: &IDXGISwapChain3) {
+    static SCREEN: Mutex<crate::cadence::Refresh> = Mutex::new(crate::cadence::Refresh::new());
+    static PER_SECOND: OnceLock<u64> = OnceLock::new();
+    let per_second = *PER_SECOND.get_or_init(|| {
+        let mut f = 0i64;
+        // SAFETY: a plain query into a local.
+        unsafe { windows_sys::Win32::System::Performance::QueryPerformanceFrequency(&mut f) };
+        f.max(1) as u64
+    });
+    let mut told = DXGI_FRAME_STATISTICS::default();
+    // SAFETY: a live swap chain and a local to write into. It has nothing to
+    // tell at first and after a change of the screen's mode.
+    if unsafe { swap_chain.GetFrameStatistics(&mut told) }.is_err() || told.SyncQPCTime <= 0 {
+        return;
+    }
+    let at = (told.SyncQPCTime as u128 * 1_000_000_000 / u128::from(per_second)) as u64;
+    let found = SCREEN.lock().unwrap_or_else(|e| e.into_inner()).take(told.SyncRefreshCount, at);
+    if let Some(refresh) = found {
+        crate::frame::follow_screen(refresh);
+        static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if !SAID.swap(true, Ordering::Relaxed) {
+            tracing::info!(
+                "steady frame rate: the screen refreshes {:.3} times a second, each frame stays for {} of them",
+                1.0 / refresh.as_secs_f64(),
+                crate::frame::refreshes()
+            );
+        }
     }
 }
 
@@ -15609,6 +15695,8 @@ struct Meter {
     /// ([`Meter::intervals_line`]).
     presented: Option<std::time::Instant>,
     intervals: Vec<u32>,
+    /// The long ones among them, by [`LATE_WHY`].
+    late: [u32; LATE_WHY.len()],
     prep_copies: HitchCopies,
     back_copies: HitchCopies,
     /// The caption the window had, once read.
@@ -15628,6 +15716,7 @@ impl Meter {
             logged: now,
             presented: None,
             intervals: Vec::new(),
+            late: [0; LATE_WHY.len()],
             prep_copies: HitchCopies::default(),
             back_copies: HitchCopies::default(),
             caption: None,
@@ -15666,6 +15755,12 @@ impl Meter {
                 times.iter().map(|&us| u64::from(us)).sum::<u64>(),
             );
         }
+        let late = std::mem::take(&mut self.late);
+        if late.iter().any(|&n| n != 0) {
+            let why: Vec<String> =
+                late.iter().zip(LATE_WHY).filter(|(n, _)| **n != 0).map(|(n, why)| format!("{why} {n}")).collect();
+            tracing::info!("long frames: {} of {}: {}", late.iter().sum::<u32>(), times.len(), why.join(", "));
+        }
         times.clear();
         self.intervals = times;
     }
@@ -15678,7 +15773,7 @@ impl Meter {
         let fence_waits = crate::fence::waits::drain();
         let drawn_now = crate::draw::drawn();
         let frame_draws = drawn_now.saturating_sub(HITCH_DRAWN_PREV.swap(drawn_now, Ordering::Relaxed));
-        let thresh = hitch_threshold_us();
+        let thresh = hitch_limit_us(crate::frame::clock_interval());
         let [copies, back] = if thresh != 0 {
             [
                 self.prep_copies.sample(PREPARING.each_ref().map(|v| v.load(Ordering::Relaxed))),
@@ -15690,7 +15785,15 @@ impl Meter {
         if let Some(before) = self.presented.replace(now) {
             let dt_us = (now - before).as_micros().min(u128::from(u32::MAX)) as u32;
             self.intervals.push(dt_us);
+            if crate::hold::on() && crate::dlssfg::generated_each() == 0 && !crate::pipeline::startup_active() {
+                crate::hold::frame(
+                    std::time::Duration::from_micros(dt_us.into()),
+                    std::time::Duration::from_micros(h_us[HITCH_FRAME_WAIT] + h_us[HITCH_PRESENT]),
+                    crate::frame::clock_interval(),
+                );
+            }
             if thresh > 0 && u64::from(dt_us) >= thresh && !crate::pipeline::startup_active() {
+                self.late[late_why(&h_us)] += 1;
                 // Samples overlap across workers and nested waits. They
                 // cannot be summed or subtracted from wall-clock time.
                 tracing::warn!(
@@ -15709,6 +15812,7 @@ impl Meter {
                     copies_mb = format_args!("{:.2}", copies[1] as f64 / 1e6),
                     copyback_ms = format_args!("{:.1}", back[0] as f64 / 1e3),
                     copyback_mb = format_args!("{:.2}", back[1] as f64 / 1e6),
+                    why = LATE_WHY[late_why(&h_us)],
                     draws = frame_draws,
                     making = crate::pipeline::making(),
                     "hitch: frame interval exceeded threshold"
@@ -16394,10 +16498,17 @@ impl Host {
                 if xefg {
                     crate::xefg::before_present();
                 }
-                let (sync_interval, flags) = present_params();
+                let (mut sync_interval, flags) = present_params();
+                let steady = sync_interval != 0 && steady();
+                if steady {
+                    sync_interval = crate::frame::refreshes();
+                }
                 let present_t0 = std::time::Instant::now();
                 presented(p.swap_chain.Present(sync_interval, flags));
                 note_hitch_us(HITCH_PRESENT, present_t0.elapsed().as_micros() as u64);
+                if steady {
+                    follow_screen(&p.swap_chain);
+                }
                 if xefg {
                     crate::xefg::after_present();
                 }

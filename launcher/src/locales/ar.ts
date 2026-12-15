@@ -1362,4 +1362,7 @@ export default {
   "Smooth": "سلس",
   "Max FPS": "أقصى إطارات",
   "{0} effects reduced": "{0} من المؤثرات مخفّضة",
+  "Steady frame rate": "معدل إطارات ثابت",
+  "Holds the FPS cap evenly on your screen and reduces draw distance and crowds when a place is too heavy. Uses VSync and adds input delay.": "يحافظ على حد الإطارات بانتظام على شاشتك ويقلل مسافة الرسم والحشود عندما يكون المكان ثقيلاً. يستخدم VSync ويزيد تأخير الإدخال.",
+  "Steady 30": "ثابت 30",
 } satisfies Record<string, string>

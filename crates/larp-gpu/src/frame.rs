@@ -11,7 +11,7 @@
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::object::{HRESULT, S_FALSE, S_OK, This};
@@ -76,6 +76,10 @@ struct FrameClock {
     timer: Option<Clock>,
     configured_fps: Option<u32>,
     live: Option<(Duration, u64)>,
+    /// The interval asked for, and the screen's refresh time if it is
+    /// followed (`crate::cadence`).
+    asked: Option<Duration>,
+    refresh: Duration,
     mip_sample: Option<mip_limits::Sample>,
 }
 
@@ -83,8 +87,12 @@ static CLOCK: Mutex<FrameClock> = Mutex::new(FrameClock {
     timer: None,
     configured_fps: None,
     live: None,
+    asked: None,
+    refresh: Duration::ZERO,
     mip_sample: None,
 });
+/// The refreshes a present stays for ([`refreshes`]).
+static REFRESHES: AtomicU32 = AtomicU32::new(1);
 static FRAME: AtomicU64 = AtomicU64::new(0);
 
 /// Remember the effective setting at boot without starting the title's clock.
@@ -120,9 +128,33 @@ impl FrameClock {
     }
 
     fn restart(&mut self, interval: Duration) {
+        self.asked = Some(interval);
+        let interval = self.on_screen(interval);
         // A new interval starts from now, after the last tick handed out.
         let first = LAST.iter().map(|t| t.load(Ordering::Relaxed)).max().unwrap_or(0);
         self.timer = Some(Clock { start: Instant::now(), interval, first });
+    }
+
+    /// The interval in whole refreshes of the screen, where it has them.
+    fn on_screen(&self, asked: Duration) -> Duration {
+        let lock = crate::cadence::lock(asked, self.refresh);
+        REFRESHES.store(lock.map_or(1, |(n, _)| n), Ordering::Relaxed);
+        lock.map_or(asked, |(_, time)| time)
+    }
+
+    /// Takes the screen's refresh time, measured. The clock goes on from its
+    /// last tick: none is moved or lost.
+    fn follow(&mut self, refresh: Duration) {
+        self.refresh = refresh;
+        let Some(asked) = self.asked else { return };
+        let interval = self.on_screen(asked);
+        let Some(clock) = self.timer.as_mut().filter(|c| c.interval != interval) else { return };
+        let was = clock.interval.as_nanos().max(1);
+        let gone = clock.start.elapsed().as_nanos() / was;
+        clock.start += Duration::from_nanos((gone * was) as u64);
+        clock.first += gone as u64;
+        tracing::debug!(?refresh, ?interval, "frame interval: the screen's refreshes");
+        clock.interval = interval;
     }
 
     fn effective_interval_us(&self, asked_us: u32, frame: u64) -> Duration {
@@ -156,15 +188,31 @@ pub(crate) extern "system" fn set_interval(
     let interval = {
         let mut clock = clock();
         let interval = clock.effective_interval_us(length, current());
-        clock.restart(interval);
+        // The title names its interval again at every settings change. The
+        // same one again does not move the ticks.
+        if clock.asked != Some(interval) || clock.timer.is_none() {
+            clock.restart(interval);
+        }
         interval
     };
     tracing::info!(?interval, asked_us = length, "frame interval: asked by the title");
     S_OK
 }
 
+/// The screen refreshes every `refresh` (measured): the clock's interval
+/// becomes a whole number of them where that is the cap to 1%.
+pub(crate) fn follow_screen(refresh: Duration) {
+    clock().follow(refresh);
+}
+
+/// The refreshes a present stays for while the clock follows the screen,
+/// else 1.
+pub(crate) fn refreshes() -> u32 {
+    REFRESHES.load(Ordering::Relaxed)
+}
+
 /// The clock's interval now (a sixtieth before the title set one).
-fn clock_interval() -> Duration {
+pub(crate) fn clock_interval() -> Duration {
     clock().timer.as_ref().map_or(SIXTIETH, |c| c.interval)
 }
 
@@ -383,6 +431,23 @@ mod tests {
         clock.apply(Some(30), None, 100);
         assert_eq!(clock.effective_interval_us(16_667, 104), Duration::from_micros(33_333));
         assert_eq!(clock.effective_interval_us(25_000, 105), Duration::from_millis(25));
+    }
+
+    #[test]
+    fn following_the_screen_keeps_the_ticks_and_the_interval_asked_for() {
+        let thirty = Duration::from_micros(33_333);
+        let mut clock = FrameClock::default();
+        clock.restart(thirty);
+        let began = Instant::now() - thirty * 10 - Duration::from_millis(5);
+        clock.timer = Some(Clock { start: began, interval: thirty, first: 100 });
+        clock.follow(Duration::from_nanos(16_683_350));
+        let timer = clock.timer.as_ref().unwrap();
+        assert_eq!(timer.interval, Duration::from_nanos(33_366_700));
+        assert_eq!((timer.first, timer.start), (110, began + thirty * 10));
+        assert_eq!(clock.asked, Some(thirty));
+        // a screen without whole refreshes for it gives the cap back
+        clock.follow(Duration::from_nanos(6_944_444));
+        assert_eq!(clock.timer.as_ref().unwrap().interval, thirty);
     }
 
     #[test]

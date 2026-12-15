@@ -102,6 +102,8 @@ pub struct LaunchOptions {
     pub disable_native_mods: bool,
     pub allow_tearing: bool,
     pub vsync: bool,
+    /// VIper: hold the FPS cap on the screen's refreshes (`LARP_HOLD_FPS`, with VSync).
+    pub hold_frame_rate: bool,
     pub async_compute: bool,
     pub weather_fix: bool,
     /// Restore missing rainfall during free roam.
@@ -144,6 +146,7 @@ impl Default for LaunchOptions {
             disable_native_mods: false,
             allow_tearing: true,
             vsync: false,
+            hold_frame_rate: false,
             async_compute: true,
             weather_fix: false,
             rain_fix: false,

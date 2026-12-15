@@ -21,6 +21,8 @@ struct PopulationState {
     crowd_scale_bits: AtomicU32,
     crowd_cap_scale_bits: AtomicU32,
     traffic_scale_bits: AtomicU32,
+    /// What `larp_gpu::hold` leaves of both, to hold the frame rate.
+    held_bits: AtomicU32,
     crowd_hooked: AtomicBool,
     traffic_hooked: AtomicBool,
     targets: OnceLock<HookTargets>,
@@ -41,6 +43,7 @@ impl PopulationState {
             crowd_scale_bits: AtomicU32::new(1.0_f32.to_bits()),
             crowd_cap_scale_bits: AtomicU32::new(1.0_f32.to_bits()),
             traffic_scale_bits: AtomicU32::new(1.0_f32.to_bits()),
+            held_bits: AtomicU32::new(1.0_f32.to_bits()),
             crowd_hooked: AtomicBool::new(false),
             traffic_hooked: AtomicBool::new(false),
             targets: OnceLock::new(),
@@ -84,6 +87,15 @@ impl PopulationState {
         self.sync_targets();
     }
 
+    fn hold(&self, scale: f32) {
+        self.held_bits.store(clamp_scale(Some(scale)).min(1.0).to_bits(), Ordering::Release);
+        self.sync_targets();
+    }
+
+    fn held(&self) -> f32 {
+        f32::from_bits(self.held_bits.load(Ordering::Acquire))
+    }
+
     fn crowd(&self) -> f32 {
         f32::from_bits(self.crowd_scale_bits.load(Ordering::Acquire))
     }
@@ -98,7 +110,7 @@ impl PopulationState {
 
     fn effective_crowd(&self) -> f32 {
         if self.is_crowd_hooked() {
-            self.crowd()
+            self.crowd() * self.held()
         } else {
             1.0
         }
@@ -106,7 +118,7 @@ impl PopulationState {
 
     fn effective_crowd_cap(&self) -> f32 {
         if self.is_crowd_hooked() {
-            self.crowd_cap()
+            self.crowd_cap() * self.held()
         } else {
             1.0
         }
@@ -128,7 +140,7 @@ impl PopulationState {
 
     fn effective_traffic(&self) -> f32 {
         if self.is_traffic_hooked() {
-            self.traffic()
+            self.traffic() * self.held()
         } else {
             1.0
         }
@@ -166,6 +178,11 @@ pub fn set_hook_targets(
 /// placed cleanly for this executable build. Incomplete groups stay locked at `1.0`.
 pub fn mark_hooked(crowd: bool, traffic: bool) {
     STATE.mark_hooked(crowd, traffic);
+}
+
+/// Takes `scale` (at most 1.0) of both densities, whatever they are set to.
+pub fn hold(scale: f32) {
+    STATE.hold(scale);
 }
 
 /// Sets the live ambient pedestrian & scenario crowd density multiplier (`0.0..=1.5`, `None` -> `1.0`).
@@ -233,6 +250,19 @@ mod tests {
 
         set_crowd(None);
         set_traffic(None);
+    }
+
+    #[test]
+    fn holding_the_frame_rate_takes_its_part_of_what_is_set() {
+        let state = PopulationState::new();
+        state.mark_hooked(true, true);
+        state.set_crowd(Some(1.5));
+        state.set_traffic(Some(0.5));
+        state.hold(0.6);
+        assert_eq!([state.effective_crowd(), state.effective_traffic()], [1.5 * 0.6, 0.5 * 0.6]);
+        assert_eq!(state.effective_crowd_cap(), 0.6);
+        state.hold(1.0);
+        assert_eq!([state.effective_crowd(), state.effective_traffic()], [1.5, 0.5]);
     }
 
     #[test]
