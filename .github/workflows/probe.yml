@@ -1,0 +1,30 @@
+name: probe
+on: { push: { branches: [probe] } }
+permissions: { contents: read }
+jobs:
+  p:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        run: |
+          $c = @(Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin\*\x64\dxc.exe','C:\VulkanSDK\*\Bin\dxc.exe' -ErrorAction SilentlyContinue | % FullName)
+          $v = (Invoke-RestMethod https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.dxc/index.json).versions
+          "nuget: $($v -join ' ')"
+          foreach ($x in ($v | ? { $_ -like '1.8.2502*' -or $_ -like '1.8.2505*' })) {
+            Invoke-WebRequest "https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.dxc/$x/microsoft.direct3d.dxc.$x.nupkg" -OutFile "$x.zip"
+            Expand-Archive "$x.zip" "n$x"; $c += (Get-ChildItem "n$x\build\native\bin\x64\dxc.exe").FullName
+          }
+          $want = @{}; Select-String -Path crates\larp-gpu\tests\*.* -Pattern '([0-9a-f]{64})  ([0-9a-f]{16}\.(compute|pixel|vertex|mesh)\.dxil)' | % { $want[$_.Matches[0].Groups[2].Value] = $_.Matches[0].Groups[1].Value }
+          "expected dxil: $($want.Count)"
+          $p = @{compute='cs_6_6';pixel='ps_6_6';vertex='vs_6_6';mesh='ms_6_6'}
+          foreach ($d in $c) {
+            "== $d"; (& $d --version) -join ' '
+            $ok=0;$n=0
+            foreach ($s in (Get-ChildItem shaders\replace\*.hlsl | Select-Object -First 14)) {
+              $name = $s.BaseName + '.dxil'; if (!$want[$name]) { continue }
+              $n++; & $d -nologo -T $p[$s.BaseName.Split('.')[1]] -E main -HV 2021 -O3 -Qstrip_reflect -Fo out.dxil $s.FullName *> $null
+              if ((Get-FileHash out.dxil).Hash -eq $want[$name]) { $ok++ }
+            }
+            "match $ok of $n"
+          }
