@@ -12,6 +12,8 @@ type GraphicsPreset = {
 }
 
 const profiles = [
+  // VIper: the game's own picture. No replacement upscaler, no generated frames.
+  { id: 'original', label: 'Original look', console: 'series-s', mode: 'off', texture: 'full', draw: '100%', density: '100%', blur: 'default' },
   { id: 'performance', label: 'Performance', console: 'series-s', mode: 'performance', texture: '1 level down', draw: '80%', density: '65%', blur: 'off' },
   { id: 'balanced', label: 'Balanced', console: 'series-s', mode: 'quality', texture: 'full', draw: '100%', density: '100%', blur: 'default' },
   { id: 'quality', label: 'Quality', console: 'series-x', mode: 'native', texture: 'full', draw: '125%', density: '100%', blur: 'default' },
@@ -35,10 +37,17 @@ function upscalingPreset(nvidia: boolean, mode: string): GraphicsPreset {
   return { launch: nvidia ? { useMfgUnlocker: true } : {}, settings }
 }
 
+function originalPreset(): GraphicsPreset {
+  const settings: Values = { upscaler: 'off', frame_generation: 'off' }
+  for (const [key] of presetOverrides()) delete settings[key]
+  return { launch: {}, settings }
+}
+
 function graphicsPresets() {
   const nvidia = isNvidiaGpu()
   return profiles.map(profile => {
-    const { launch, settings } = upscalingPreset(nvidia, profile.mode)
+    const original = profile.mode === 'off'
+    const { launch, settings } = original ? originalPreset() : upscalingPreset(nvidia, profile.mode)
     launch.console = profile.console
     Object.assign(settings, {
       texture_detail: profile.texture, draw_scale: profile.draw, crowd_density: profile.density,
@@ -47,7 +56,7 @@ function graphicsPresets() {
     const mode = profile.mode === 'native' && !nvidia ? t('Native') : formatChoiceLabel(profile.mode)
     const description = [
       profile.console === 'series-s' ? 'Series S' : 'Series X',
-      ...(presetOverrides().length
+      ...(original ? [t('Game Default (TAAU)'), t('Frame generation off')] : presetOverrides().length
         ? [upscalingPresetLabel(nvidia, profile.mode)]
         : [t('{0} {1} + {0} FG 2×', nvidia ? 'DLSS' : 'FSR', mode), ...(nvidia ? [t('Reflex and MFG-Unlocker on')] : [])]),
       t('Textures {0}', formatChoiceLabel(profile.texture)),

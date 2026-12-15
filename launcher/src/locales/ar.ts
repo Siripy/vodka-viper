@@ -1354,5 +1354,7 @@ export default {
   "You're up to date": "لديك أحدث إصدار",
   "Your settings, saves and shader cache are kept.": "سيُحتفظ بإعداداتك وملفات الحفظ وذاكرة التخزين المؤقت للمظللات.",
   "{0} {1} + {0} FG 2×": "{0} {1} + توليد الإطارات بتقنية {0} 2×",
-  "{0} · {1} video memory": "{0} · ذاكرة الفيديو: {1}"
+  "{0} · {1} video memory": "{0} · ذاكرة الفيديو: {1}",
+  "Original look": "المظهر الأصلي",
+  "Frame generation off": "توليد الإطارات متوقف",
 } satisfies Record<string, string>

@@ -1354,5 +1354,7 @@ export default {
   "You're up to date": "Masz najnowszą wersję",
   "Your settings, saves and shader cache are kept.": "Ustawienia, zapisy gry i pamięć podręczna shaderów zostaną zachowane.",
   "{0} {1} + {0} FG 2×": "{0} {1} + generowanie klatek {0} 2×",
-  "{0} · {1} video memory": "{0} · pamięć wideo: {1}"
+  "{0} · {1} video memory": "{0} · pamięć wideo: {1}",
+  "Original look": "Oryginalny wygląd",
+  "Frame generation off": "Generowanie klatek wyłączone",
 } satisfies Record<string, string>

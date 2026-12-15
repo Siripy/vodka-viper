@@ -1593,5 +1593,7 @@ export default {
   "You're up to date": "Vous avez la dernière version",
   "Your settings, saves and shader cache are kept.": "Vos paramètres, vos sauvegardes et le cache de shaders seront conservés.",
   "{0} {1} + {0} FG 2×": "{0} {1} + génération d’images {0} 2×",
-  "{0} · {1} video memory": "{0} · {1} de mémoire vidéo"
+  "{0} · {1} video memory": "{0} · {1} de mémoire vidéo",
+  "Original look": "Rendu d’origine",
+  "Frame generation off": "Génération d’images désactivée",
 } satisfies Record<string, string>

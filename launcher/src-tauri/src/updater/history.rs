@@ -36,18 +36,19 @@ pub(super) fn response_text(response: reqwest::blocking::Response, limit: u64) -
 
 fn fetch<T: DeserializeOwned>(source: Source, suffix: &str) -> Result<T> {
     let client = http_client(Duration::from_secs(20))?;
-    let mut request = client.get(format!("{}{suffix}", source.api()));
-    if source == Source::GitHub {
-        request = request
-            .header("Accept", "application/vnd.github+json")
-            .header("X-GitHub-Api-Version", "2022-11-28");
-    } else {
-        request = request.header("Accept", "application/json");
-    }
+    let request = client
+        .get(format!("{}{suffix}", source.api()))
+        .header("Accept", "application/vnd.github+json")
+        .header("X-GitHub-Api-Version", "2022-11-28");
     let name = source.name();
     let response = request
         .send()
         .with_context(|| format!("Checking {name} for releases"))?;
+    // GitHub answers 404 for a repository without a published release.
+    ensure!(
+        response.status() != reqwest::StatusCode::NOT_FOUND,
+        "No matching VIper release has been published yet"
+    );
     ensure!(
         response.status().is_success(),
         "{name} returned HTTP {}",
@@ -128,11 +129,7 @@ pub(super) fn release(source: Source, tag: Option<&str>) -> Result<UpdateInfo> {
 
 pub(super) fn rollback(tag: &str) -> Result<UpdateInfo> {
     rollback_version(tag)?;
-    release(Source::GitHub, Some(tag)).or_else(|github| {
-        release(Source::Mirror, Some(tag)).map_err(|mirror| {
-            anyhow!("Could not verify {tag}. GitHub: {github:#}. Mirror: {mirror:#}")
-        })
-    })
+    release(Source::GitHub, Some(tag)).with_context(|| format!("Could not verify {tag}"))
 }
 
 fn eligible(source: Source, releases: Vec<GitHubRelease>) -> Vec<UpdateInfo> {
@@ -148,19 +145,11 @@ fn eligible(source: Source, releases: Vec<GitHubRelease>) -> Vec<UpdateInfo> {
 }
 
 fn list(source: Source) -> Result<Vec<UpdateInfo>> {
-    let suffix = match source {
-        Source::GitHub => "?per_page=100",
-        Source::Mirror => "?limit=100",
-    };
-    Ok(eligible(source, fetch(source, suffix)?))
+    Ok(eligible(source, fetch(source, "?per_page=100")?))
 }
 
 pub fn previous_releases() -> Result<Vec<UpdateInfo>> {
-    list(Source::GitHub).or_else(|github| {
-        list(Source::Mirror).map_err(|mirror| {
-            anyhow!("Could not list releases. GitHub: {github:#}. Mirror: {mirror:#}")
-        })
-    })
+    list(Source::GitHub).context("Could not list releases")
 }
 
 // The checksum authenticates the ZIP against the release metadata. Check the
@@ -286,20 +275,19 @@ mod tests {
     }
 
     #[test]
-    fn mirror_must_match_requested_tag_and_all_urls() {
-        let mirror = Source::Mirror;
+    fn release_must_match_requested_tag_and_all_urls() {
+        let github = Source::GitHub;
         let tag = "v0.5.0";
-        assert!(info(mirror, fixture(mirror, tag), Some(tag)).is_ok());
-        assert!(info(mirror, fixture(mirror, tag), Some("v0.5.1")).is_err());
-        let mut bad = fixture(mirror, tag);
-        bad.assets[1].browser_download_url = fixture(Source::GitHub, tag)
-            .assets
-            .remove(1)
-            .browser_download_url;
-        assert!(info(mirror, bad, Some(tag)).is_err());
-        let mut dup = fixture(mirror, tag);
-        dup.assets.push(fixture(mirror, tag).assets.remove(0));
-        assert!(info(mirror, dup, Some(tag)).is_err());
+        assert!(info(github, fixture(github, tag), Some(tag)).is_ok());
+        assert!(info(github, fixture(github, tag), Some("v0.5.1")).is_err());
+        // A VODKA asset under a VIper release is refused.
+        let mut bad = fixture(github, tag);
+        bad.assets[1].browser_download_url =
+            format!("https://github.com/skuza-oss/vodka/releases/download/{tag}/{CHECKSUMS_NAME}");
+        assert!(info(github, bad, Some(tag)).is_err());
+        let mut dup = fixture(github, tag);
+        dup.assets.push(fixture(github, tag).assets.remove(0));
+        assert!(info(github, dup, Some(tag)).is_err());
     }
 
     #[test]
@@ -324,7 +312,7 @@ mod tests {
         for nullable in [false, true] {
             let mut json = serde_json::json!({
                 "tag_name":"v0.5.0", "draft":false, "prerelease":false,
-                "html_url":"https://github.com/skuza-oss/vodka/releases/tag/v0.5.0"
+                "html_url":"https://github.com/Siripy/vodka-viper/releases/tag/v0.5.0"
             });
             if nullable {
                 json["name"] = serde_json::Value::Null;
@@ -339,9 +327,9 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "Live read-only request to both release hosts"]
-    fn official_history_and_mirror_tags_are_usable() {
-        for source in [Source::GitHub, Source::Mirror] {
+    #[ignore = "Live read-only request to GitHub"]
+    fn published_history_is_usable() {
+        for source in [Source::GitHub] {
             let history = list(source).unwrap();
             let first = history.first().expect("no eligible versions");
             let tag = format!("v{}", first.latest_version);

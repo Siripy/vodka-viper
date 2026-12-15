@@ -70,7 +70,9 @@ impl Shard {
 
 fn budget_mb(ram: Option<u64>) -> usize {
     match ram {
-        Some(48..) => 768,
+        // VIper: the caller rounds down, so a 48 GB kit reports 47. Keep a
+        // much larger decoded set where RAM is plentiful.
+        Some(44..) => 2048,
         Some(24..) => 512,
         Some(15..) => 192,
         _ => 0,
@@ -88,7 +90,7 @@ fn budget() -> usize {
             .ok()
             .and_then(|s| s.parse::<usize>().ok())
             .unwrap_or_else(|| budget_mb(super::total_ram_gib()))
-            .min(2048);
+            .min(8192);
         tracing::info!(mb, "dstorage: decoded zlib working set");
         mb * MIB / SHARDS
     })
@@ -622,6 +624,8 @@ pub(super) mod tests {
         cache.insert(key(3), Arc::new(vec![0; 9]), 8);
         assert!(cache.get(&key(1)).is_some());
         assert_eq!(budget_mb(Some(8)), 0);
+        assert_eq!(budget_mb(Some(31)), 512);
+        assert_eq!(budget_mb(Some(47)), 2048);
     }
 
     #[test]

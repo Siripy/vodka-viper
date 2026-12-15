@@ -7,7 +7,7 @@ import { ShaderStats } from '../src/shaderStats.ts'
 import { launcherScript, statements } from './launcher-source.mjs'
 
 // Exercise the actual page logic, mocking only the host, storage and queues.
-const names = ['getFieldDimState', 'runAction', 'upscalingPresetLabel', 'applyGraphicsPreset', 'applyBestPreset', 'applyPreset', 'presetOverrides', 'upscalingPreset', 'graphicsPresets',
+const names = ['getFieldDimState', 'runAction', 'upscalingPresetLabel', 'applyGraphicsPreset', 'applyBestPreset', 'applyPreset', 'presetOverrides', 'upscalingPreset', 'originalPreset', 'graphicsPresets',
   'showFirstRun', 'requiredSetupFailure', 'firstRunReady', 'firstRunPlayHint', 'firstRunSubtitle',
   'matchesPreset', 'graphicsSnapshot', 'settingValue', 'formatChoiceLabel', 'beginPreparation', 'finishPreparation',
   'setPlayWhenDone', 'playWhenDone', 'preparationInputs', 'preparationPaths', 'shadersReady', 'isPlaying',
@@ -70,6 +70,22 @@ test('presets use one batch, preserve resolution and cap, and describe actual GP
       assert.doesNotMatch(selected.description, /Gi?B/)
       if (!nvidia) assert.doesNotMatch(selected.description, /Reflex|DLAA|MFG/)
     }
+  }
+})
+
+test('Original look uses the game upscaler with no generated frames', () => {
+  for (const nvidia of [true, false]) {
+    const s = fixture(nvidia)
+    s.applyGraphicsPreset('original')
+    const batch = s.writes.at(-1)
+    assert.equal(batch.upscaler, 'off')
+    assert.equal(batch.frame_generation, 'off')
+    assert.equal(batch.draw_scale, '100%')
+    assert.equal(s.config.launch.console, 'series-s')
+    assert.equal(s.values.frame_rate, '40')
+    const selected = s.graphicsPresets().find(s.matchesPreset)
+    assert.equal(selected.id, 'original')
+    assert.doesNotMatch(selected.description, /DLSS|FSR|FG/)
   }
 })
 

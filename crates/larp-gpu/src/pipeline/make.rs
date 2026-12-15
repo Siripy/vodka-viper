@@ -160,6 +160,19 @@ fn retention(raw: &str) -> Retention {
     }
 }
 
+/// VIper keeps base graphics pipelines in RAM by default on PCs with about
+/// 48 GB or more. `total_ram_gib` rounds down, so a 48 GB kit reports 47.
+/// An explicit value wins: `default` restores VODKA's behavior.
+const PLENTIFUL_RAM_GIB: u64 = 44;
+
+fn retention_for(raw: Option<&str>, ram_gib: Option<u64>) -> Retention {
+    match raw.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(asked) => retention(asked),
+        None if ram_gib.is_some_and(|gib| gib >= PLENTIFUL_RAM_GIB) => Retention::Base,
+        None => Retention::Default,
+    }
+}
+
 // Tequila v0.2.0's recovery band applies only to opt-in extra PSOs. Keep
 // the preview's 4 GiB default and never go below the drawn-pipeline floor.
 fn retention_floor(raw: Option<&str>) -> u64 {
@@ -207,7 +220,9 @@ impl RetentionChecks {
 
 fn extra_retention(variant: bool) -> bool {
     static MODE: OnceLock<Retention> = OnceLock::new();
-    let mode = *MODE.get_or_init(|| retention(&std::env::var("LARP_KEEP_GRAPHICS_PIPELINES").unwrap_or_default()));
+    let mode = *MODE.get_or_init(|| {
+        retention_for(std::env::var("LARP_KEEP_GRAPHICS_PIPELINES").ok().as_deref(), total_ram_gib())
+    });
     if mode == Retention::Default || (variant && mode != Retention::All) {
         return false;
     }
@@ -3798,6 +3813,12 @@ mod tests {
         }
         assert!(retention(" BASE ") == Retention::Base);
         assert!(retention("all") == Retention::All);
+        assert!(retention_for(None, Some(47)) == Retention::Base);
+        assert!(retention_for(Some(" "), Some(47)) == Retention::Base);
+        assert!(retention_for(None, Some(31)) == Retention::Default);
+        assert!(retention_for(None, None) == Retention::Default);
+        assert!(retention_for(Some("default"), Some(64)) == Retention::Default);
+        assert!(retention_for(Some("all"), Some(8)) == Retention::All);
     }
 
     #[test]
