@@ -43,6 +43,8 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 180
     steps:
+      # The published shader files use LF. Keep the checkout byte-identical.
+      - run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
