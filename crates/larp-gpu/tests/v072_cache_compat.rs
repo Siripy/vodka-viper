@@ -96,10 +96,13 @@ fn files(dir: &Path) -> Vec<PathBuf> {
 #[test]
 fn translation_inputs() {
     // build() hashes both the translator and shader_cache.rs itself.
+    // VIper: pinned to its own translator since emit/lower/lds_order.rs, which
+    // gives every kept translation a new key once. Pin it again only for a
+    // change that is worth preparing every shader again.
     pin(
         "translator",
         larp_shader::sources().iter().copied().chain([SHADER]),
-        "aba1603635fa847a1d9eab5da26648e0e869f393133aea6599a73d11b53b8bba",
+        "6a119864693d4f15c56a36a0fea777c469ca29e9a9dbbc6b33b29e0de52ac887",
     );
     // Per-program rules are deliberately excluded from sources().
     let src = repo().join("crates/larp-shader/src/emit");
