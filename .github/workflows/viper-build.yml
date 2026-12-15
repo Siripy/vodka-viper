@@ -27,9 +27,15 @@ jobs:
         with:
           node-version: '24'
       - run: npm install --global pnpm@11.21.0
+      # The runner's TEMP is a short 8.3 path (RUNNER~1), which the model folder
+      # tests rightly treat as a redirected path. Use a plain long one.
       - name: Test runtime and launcher
         shell: powershell
-        run: .\scripts\check.ps1
+        run: |
+          New-Item -ItemType Directory -Force D:\viper-temp | Out-Null
+          $env:TEMP = 'D:\viper-temp'
+          $env:TMP = 'D:\viper-temp'
+          .\scripts\check.ps1
 
   package:
     runs-on: windows-2025
