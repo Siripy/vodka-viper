@@ -9,6 +9,7 @@ What differs from VODKA so far:
 - The launcher updates only from this repository. VODKA's releases and mirror can never install over VIper.
 - **Original look** preset: the game's own upscaler, full textures and no generated frames.
 - On PCs with about 48 GB of RAM or more, VIper keeps up to 2 GiB of unpacked game data in memory (VODKA: 512 to 768 MiB) and keeps base graphics pipelines loaded. Override with `LARP_INFLATE_CACHE_MB` and `LARP_KEEP_GRAPHICS_PIPELINES=default`. The effect on frame times has not been measured yet.
+- Builds come from GitHub Actions and ship the replacement shaders VODKA published, checked by hash (`scripts/viper-shaders.ps1`).
 
 The program is still named `vodka.exe` and uses the same caches and saves, so you can compare both. Everything below is VODKA's own documentation.
 

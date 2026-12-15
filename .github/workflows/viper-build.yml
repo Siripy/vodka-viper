@@ -35,6 +35,8 @@ jobs:
           New-Item -ItemType Directory -Force D:\viper-temp | Out-Null
           $env:TEMP = 'D:\viper-temp'
           $env:TMP = 'D:\viper-temp'
+          .\scripts\viper-shaders.ps1 -Destination D:\viper-shaders
+          $env:VODKA_SHADER_REPLACE_DIR = 'D:\viper-shaders'
           .\scripts\check.ps1
 
   package:
@@ -50,7 +52,11 @@ jobs:
       - run: npm install --global pnpm@11.21.0
       - name: Build the portable package
         shell: powershell
-        run: .\scripts\build-release.ps1 -SkipInstaller
+        run: |
+          .\scripts\build-release.ps1 -SkipInstaller
+          # Repackage the same build with VODKA's published shader files.
+          .\scripts\viper-shaders.ps1 -Destination target\shader-replace
+          .\scripts\build-release.ps1 -SkipInstaller -SkipBuild
       - uses: actions/upload-artifact@v4
         with:
           name: viper-win64
