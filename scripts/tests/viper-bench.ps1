@@ -12,11 +12,12 @@ try {
         ($card -f 100, '10.00', '4.000')
         ($frame -f 300, '20.0', '40.0', '60.0', 5000000)
         ($card -f 300, '14.00', '8.000')
+        'INFO compute shaders run as two halves: 12, with 30 group barriers and 45 left out as not needed'
     ) | Set-Content -LiteralPath $log -Encoding UTF8
     & (Join-Path $PSScriptRoot '../viper-bench.ps1') -Log $log -Seconds 10 -Mode profile -Name test -OutputDirectory $work
     $report = Get-Content -Raw -LiteralPath (Get-ChildItem $work -Filter 'viper-profile-*.txt').FullName
     foreach ($expected in @('400 frames', 'Average FPS: 40.0', 'Typical FPS: 50.0', 'Slowest 1% FPS: 25.0', 'Longest frame: 60.0 ms',
-        'graphics queue 13.00 ms', '7.000  draws: ps 12 + vs 34', '2.000  rays')) {
+        'graphics queue 13.00 ms', '7.000  draws: ps 12 + vs 34', '2.000  rays', 'two halves: 12, with 30 group barriers and 45 left out')) {
         if (-not $report.Contains($expected)) { throw "Missing '$expected' in:`n$report" }
     }
     Write-Host 'viper-bench tests passed.'

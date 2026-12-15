@@ -94,6 +94,9 @@ $report.Add("Typical FPS: $(Format (1000 * $frames / $median)) (median frame $(F
 $report.Add("Slowest 1% FPS: $(Format (1000 * $frames / $p99)) (average of each few seconds' 99th percentile)")
 $report.Add("Longest frame: $(Format $longest) ms")
 
+$halves = $lines | Select-String 'compute shaders run as two halves: .*' | Select-Object -Last 1
+if ($halves) { $report.Add("Shaders: $($halves.Matches[0].Value)") }
+
 # One line every few seconds, each an average per frame: weigh them by frames.
 $cardLine = "the card's time by what ran \(LARP_CARD_TIMES\), per frame over (\d+) frames: graphics queue ([\d.]+) ms in \d+ kinds, compute queue ([\d.]+) ms in \d+ kinds.*?longest stretch in ms\): (.*?); the draws of all pipelines"
 $weight = 0.0; $graphics = 0.0; $compute = 0.0; $work = @{}

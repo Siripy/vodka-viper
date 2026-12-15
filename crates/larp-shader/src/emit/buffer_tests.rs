@@ -113,7 +113,8 @@ fn check_selection(body: &[u32], lds_bytes: u32, loop_barrier: bool) -> HostShad
         assert_eq!(split.loop_barriers, loop_barrier);
         assert_eq!(split.wave_size, Some(32));
         if lds_bytes != 0 {
-            assert!(split.lds_meetings[0] > 0, "{:?}", split.lds_meetings);
+            // (made or left out: none is needed around one access)
+            assert!(split.lds_meetings.iter().sum::<u32>() > 0, "{:?}", split.lds_meetings);
         }
         let emitted = super::emit(&EMPTY, &native, &p, &st, &io, &res).expect("emit");
         if loop_barrier {
@@ -345,7 +346,8 @@ fn multiple_returning_lds_counter_atomics_take_lane_pairs() {
         .expect("split lowering");
         assert!(!split.loop_barriers);
         assert!(split.split_lds_atomics);
-        assert!(split.lds_meetings[0] > 0, "{:?}", split.lds_meetings);
+        // (made or left out: none is needed around one access)
+            assert!(split.lds_meetings.iter().sum::<u32>() > 0, "{:?}", split.lds_meetings);
         let emitted = super::emit(&EMPTY, &native, &p, &st, &io, &res).expect("emit");
         assert_ne!(emitted.dxil, split.dxil);
         assert_eq!(emitted, paired(&native, &p));
@@ -379,4 +381,86 @@ fn single_returning_lds_counter_atomic_keeps_two_host_waves() {
         0x7E00_0307, // v_mov_b32 v0, v7
     ];
     check_selection(&body, 64, false);
+}
+
+/// The meetings a program of two host waves makes, with and without the pass
+/// that compares its LDS accesses (`lower::lds_order`), which must both
+/// give the module's validator a good shader.
+fn meetings(body: &[u32]) -> [u32; 2] {
+    let native = compute(body, 4096);
+    let p = ir::build(&native.code, native.wave64, native.vgprs).expect("IR");
+    let st = structure::structure(&p).expect("structure");
+    let res = resource::track(&p, &native.layout, native.stage, Some(&st)).expect("resources");
+    let io = io::raise(&p, &native).expect("IO");
+    with_translation_setting(&lower::TEST_HOST_WAVE32, Some(true), || {
+        [false, true].map(|on| {
+            with_translation_setting(&lower::TEST_LDS_ORDER, Some(on), || {
+                let emitted = super::emit(&EMPTY, &native, &p, &st, &io, &res).expect("emit");
+                validate(&emitted);
+                emitted.lds_meetings[0]
+            })
+        })
+    })
+}
+
+const WRITE: u32 = 0xD834_0000; // ds_write_b32
+const READ: u32 = 0xD8D8_0000; // ds_read_b32
+const ADD: u32 = 0xD800_0000; // ds_add_u32
+
+/// The fields of one record a lane, `v6` = the lane's number * 16.
+fn records(accesses: &[[u32; 2]]) -> Vec<u32> {
+    let mut body = LANE_NUMBER.to_vec();
+    body.push(0x340C_0A84); // v_lshlrev_b32 v6, 4, v5
+    body.extend(accesses.iter().flatten());
+    body.push(0xBF8C_C07F); // s_waitcnt lgkmcnt(0)
+    body
+}
+
+#[test]
+fn fields_of_a_record_need_no_meeting_between_them() {
+    let fields = [0, 4, 8, 12].map(|o| [WRITE | o, 0x0000_0506]);
+    assert_eq!(meetings(&records(&fields)), [4, 0]);
+    // the read behind them can be of another lane's field: one meeting
+    let mut read = fields.to_vec();
+    read.push([READ | 4, 0x0900_0006]);
+    assert_eq!(meetings(&records(&read)), [5, 1]);
+    // a field nothing wrote needs none
+    let other = [fields[0], fields[1], [READ | 8, 0x0900_0006]];
+    assert_eq!(meetings(&records(&other)), [3, 0]);
+}
+
+#[test]
+fn writes_that_can_hit_one_dword_keep_their_meeting() {
+    // the same field twice, and a field a whole record on
+    for second in [0, 16] {
+        let twice = [[WRITE, 0x0000_0506], [WRITE | second, 0x0000_0106]];
+        assert_eq!(meetings(&records(&twice)), [2, 1], "{second}");
+    }
+    // a read, then a write of what it read
+    let after = [[READ | 4, 0x0900_0006], [WRITE | 4, 0x0000_0506]];
+    assert_eq!(meetings(&records(&after)), [1, 1]);
+    // an address nothing is known of
+    let mut body = LANE_NUMBER.to_vec();
+    body.extend([WRITE, 0x0000_0501, WRITE | 4, 0x0000_0501]); // [v1], v5
+    assert_eq!(meetings(&body), [2, 1]);
+}
+
+#[test]
+fn counters_added_to_without_a_result_need_no_meeting() {
+    let adds = [[ADD, 0x0000_0106], [ADD, 0x0000_0206], [ADD | 4, 0x0000_0106]];
+    assert_eq!(meetings(&records(&adds)), [3, 0]);
+}
+
+#[test]
+fn a_loop_keeps_only_the_meeting_its_own_write_needs() {
+    let mut body = records(&[]);
+    body.push(0xBE94_0380); // s_mov_b32 s20, 0
+    body.extend([
+        WRITE, 0x0000_0506, // head: the lane's first field
+        READ | 4, 0x0900_0006, // its second, which nothing writes
+        0x8014_8114, // s_add_u32 s20, s20, 1
+        0xBF0A_8414, // s_cmp_lt_u32 s20, 4
+        0xBF85_FFF9, // s_cbranch_scc1 head
+    ]);
+    assert_eq!(meetings(&body), [2, 1]);
 }

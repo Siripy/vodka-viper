@@ -2812,11 +2812,29 @@ struct Meetings {
 /// ([`lds_left_out`]).
 #[derive(Default)]
 struct LdsLeft {
-    /// LDS reads in blocks every lane runs, by (IR block, instruction).
+    /// LDS accesses in blocks every lane runs, by (IR block, instruction).
     reads: HashSet<(usize, usize)>,
     /// Per IR block: the meetings of [`lds_meetings`] at its start and before its exit.
     start: Vec<bool>,
     exit: Vec<bool>,
+}
+
+mod lds_order;
+
+/// `LARP_LDS_ORDER` (default on; `0`, `off` or `false` turns it off): leave
+/// out the meetings between LDS accesses that cannot clash ([`lds_order`]).
+fn lds_order_on() -> bool {
+    #[cfg(test)]
+    if let Some(on) = TEST_LDS_ORDER.get() {
+        return on;
+    }
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| env_switch_on("LARP_LDS_ORDER"))
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(super) static TEST_LDS_ORDER: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
 }
 
 /// What an instruction is to the order of LDS accesses ([`lds_left_out`]).
@@ -3833,6 +3851,11 @@ impl<'a> Lower<'a> {
                                     None => (&all[..], None),
                                 };
                                 lds_left = lds_left_out(p, x.st, blocks, meet);
+                                if let StageIo::Cs(cs) = &x.native.io
+                                    && lds_order_on()
+                                {
+                                    lds_left = lds_order::fewer(p, x.st, blocks, meet, cs.threads, lds_left);
+                                }
                             }
                             if crosses {
                                 // lanes 32..63 are the other host wave: masks, lane reads and lane
@@ -9090,7 +9113,8 @@ impl<'a> Lower<'a> {
             && !(name.starts_with("ds_swizzle") || name.contains("permute"))
             && self.lds_meet.as_ref().is_none_or(|(all, _)| all[b]);
         if lds_barrier {
-            // (not before a read where no write lies since they met, `lds_left_out`)
+            // (not before a read where no write lies since they met, `lds_left_out`, or an
+            // access nothing since then clashes with, `lds_order`)
             let left = self.lds_left.reads.contains(&(b, i));
             self.lds_counts[usize::from(left)] += 1;
             lds_barrier = !left;

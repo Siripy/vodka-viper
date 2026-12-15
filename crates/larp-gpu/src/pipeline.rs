@@ -363,7 +363,6 @@ impl Shader {
                 }
                 if let Ok(t) = &mut done {
                     crate::halves::translated(&self.hash, self.stage, &t.host);
-                    #[cfg(feature = "diagnostics")]
                     if let [made, left] = t.host.lds_meetings
                         && made + left > 0
                     {
@@ -371,12 +370,13 @@ impl Shader {
                         LDS_MEETINGS[0].fetch_add(1, Relaxed);
                         LDS_MEETINGS[1].fetch_add(u64::from(made), Relaxed);
                         LDS_MEETINGS[2].fetch_add(u64::from(left), Relaxed);
+                        #[cfg(feature = "diagnostics")]
                         tracing::debug!(
                             hash = %self.hash,
                             made,
                             left,
-                            "console waves in two host waves: LDS meetings made, and left out where no LDS write lies \
-                             since they met"
+                            "console waves in two host waves: LDS meetings made, and left out where the accesses \
+                             they order cannot clash"
                         );
                     }
                     t.store_dxil();
@@ -1520,8 +1520,17 @@ static LIVE_QUADS: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomi
 /// Compute programs translated (or taken from the cache), not replaced, whose console waves run
 /// as two host waves that meet around their LDS accesses, with their meetings made and left out
 /// (`larp_shader::emit::HostShader::lds_meetings`).
-#[cfg(feature = "diagnostics")]
 static LDS_MEETINGS: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
+
+/// The log's line of [`LDS_MEETINGS`], where more programs have come since the last one.
+pub(crate) fn lds_meetings_line() {
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+    static SAID: AtomicU64 = AtomicU64::new(0);
+    let [programs, made, left] = [0, 1, 2].map(|i| LDS_MEETINGS[i].load(Relaxed));
+    if SAID.swap(programs, Relaxed) != programs {
+        tracing::info!("compute shaders run as two halves: {programs}, with {made} group barriers and {left} left out as not needed");
+    }
+}
 
 /// The diagnostics report's line of [`LDS_MEETINGS`].
 #[cfg(feature = "diagnostics")]
