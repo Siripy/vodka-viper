@@ -1611,4 +1611,7 @@ export default {
   "{0} · {1} video memory": "{0} · видеопамять: {1}",
   "Original look": "Оригинальный вид",
   "Frame generation off": "Генерация кадров выключена",
+  "Smooth": "Плавный",
+  "Max FPS": "Максимум FPS",
+  "{0} effects reduced": "Снижено эффектов: {0}",
 } satisfies Record<string, string>

@@ -1359,4 +1359,7 @@ export default {
   "{0} · {1} video memory": "{0} · Ekran kartı belleği: {1}",
   "Original look": "Orijinal görünüm",
   "Frame generation off": "Kare üretimi kapalı",
+  "Smooth": "Akıcı",
+  "Max FPS": "En yüksek FPS",
+  "{0} effects reduced": "{0} efekt azaltıldı",
 } satisfies Record<string, string>

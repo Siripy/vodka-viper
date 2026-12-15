@@ -1572,4 +1572,7 @@ export default {
   "{0} · {1} video memory": "{0} · 비디오 메모리 {1}",
   "Original look": "원본 화면",
   "Frame generation off": "프레임 생성 끔",
+  "Smooth": "부드러움",
+  "Max FPS": "최대 FPS",
+  "{0} effects reduced": "효과 {0}개 감소",
 } satisfies Record<string, string>

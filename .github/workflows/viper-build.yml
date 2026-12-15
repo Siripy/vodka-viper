@@ -38,6 +38,7 @@ jobs:
           .\scripts\viper-shaders.ps1 -Destination D:\viper-shaders
           $env:VODKA_SHADER_REPLACE_DIR = 'D:\viper-shaders'
           .\scripts\check.ps1
+          .\scripts\tests\viper-bench.ps1
 
   package:
     runs-on: windows-2025

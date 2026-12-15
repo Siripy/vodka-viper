@@ -1359,4 +1359,7 @@ export default {
   "{0} · {1} video memory": "{0} · {1} di memoria video",
   "Original look": "Aspetto originale",
   "Frame generation off": "Generazione fotogrammi disattivata",
+  "Smooth": "Fluido",
+  "Max FPS": "FPS massimi",
+  "{0} effects reduced": "{0} effetti ridotti",
 } satisfies Record<string, string>

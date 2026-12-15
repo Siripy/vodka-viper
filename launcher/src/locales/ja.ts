@@ -1521,4 +1521,7 @@ export default {
   "Press F9 in game for the performance overlay.": "ゲーム中に F9 を押すとパフォーマンスオーバーレイを表示します。",
   "Original look": "オリジナルの画質",
   "Frame generation off": "フレーム生成オフ",
+  "Smooth": "なめらか",
+  "Max FPS": "最大FPS",
+  "{0} effects reduced": "{0}個のエフェクトを軽減",
 } satisfies Record<string, string>

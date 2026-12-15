@@ -1556,4 +1556,7 @@ export default {
   "{0} · {1} video memory": "{0} · {1} 显存",
   "Original look": "原始画面",
   "Frame generation off": "帧生成已关闭",
+  "Smooth": "流畅",
+  "Max FPS": "最高帧率",
+  "{0} effects reduced": "已降低 {0} 项特效",
 } satisfies Record<string, string>

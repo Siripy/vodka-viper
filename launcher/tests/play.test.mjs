@@ -13,7 +13,7 @@ const names = ['getFieldDimState', 'runAction', 'upscalingPresetLabel', 'applyGr
   'setPlayWhenDone', 'playWhenDone', 'preparationInputs', 'preparationPaths', 'shadersReady', 'isPlaying',
   'playHeading', 'statusText', 'updateTopbarLiveChip', 'updateActionbar', 'updateShaderDrawer', 'runtimeNote', 'dlssFgStackState',
   'requestPlayAfterFocus', 'renderFactsBarInner']
-const variables = ['TITLE_CASE', 'profiles', 'snapshotKey', 'snapshot', 'activeInputs', 'preparedInputs', 'launchAfter', 'focusAfterStart']
+const variables = ['TITLE_CASE', 'profiles', 'lighter', 'lowest', 'snapshotKey', 'snapshot', 'activeInputs', 'preparedInputs', 'launchAfter', 'focusAfterStart']
 const parts = statements.filter(node =>
   (ts.isFunctionDeclaration(node) && names.includes(node.name?.text)) ||
   (ts.isVariableStatement(node) && variables.includes(node.declarationList.declarations[0].name.getText())))
@@ -86,6 +86,28 @@ test('Original look uses the game upscaler with no generated frames', () => {
     const selected = s.graphicsPresets().find(s.matchesPreset)
     assert.equal(selected.id, 'original')
     assert.doesNotMatch(selected.description, /DLSS|FSR|FG/)
+  }
+})
+
+test('FPS presets render real frames only and leaving them restores their effects', () => {
+  for (const nvidia of [true, false]) {
+    const s = fixture(nvidia)
+    s.values.water_quality = 'ultra'
+    for (const [id, mode] of [['max-fps', 'performance'], ['smooth', 'quality']]) {
+      s.applyGraphicsPreset(id)
+      assert.equal(s.values.upscaler, nvidia ? 'dlss' : 'fsr')
+      assert.equal(s.values.upscaler_mode, mode)
+      assert.equal(s.values.frame_generation, 'off')
+      assert.equal(s.values.volumetrics_quality, 'low')
+      assert.equal(s.values.frame_rate, '40')
+      assert.equal(s.graphicsPresets().find(s.matchesPreset).id, id)
+      assert.doesNotMatch(s.graphicsPresets().find(s.matchesPreset).description, /FG 2/)
+    }
+    assert.equal(s.values.rt_dynamic_shadows, undefined, 'Max FPS effects are restored by Smooth')
+    s.values.volumetrics_quality = 'high'
+    s.applyGraphicsPreset('original')
+    assert.equal(s.values.rt_local_shadows, undefined)
+    assert.equal(s.values.volumetrics_quality, 'high', 'a value the player chose stays')
   }
 })
 

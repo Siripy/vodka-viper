@@ -1,6 +1,6 @@
 # VIper
 
-VIper is Siripy's fork of [VODKA](https://github.com/skuza-oss/vodka) by **skuza**, based on v0.7.4 and licensed under the same GPL-3.0-or-later. Report VIper problems [here](https://github.com/Siripy/vodka-viper/issues), not to VODKA.
+VIper is Siripy's fork of [VODKA](https://github.com/skuza-oss/vodka) by **skuza**, based on v0.7.5 and licensed under the same GPL-3.0-or-later. Report VIper problems [here](https://github.com/Siripy/vodka-viper/issues), not to VODKA.
 
 **Goal:** the game's own picture, steady frame pacing and good use of plentiful RAM, tuned for a Ryzen CPU, an RTX 3070 8 GB and about 48 GB of RAM.
 
@@ -8,10 +8,13 @@ What differs from VODKA so far:
 
 - The launcher updates only from this repository. VODKA's releases and mirror can never install over VIper.
 - **Original look** preset: the game's own upscaler, full textures and no generated frames.
-- On PCs with about 48 GB of RAM or more, VIper keeps up to 2 GiB of unpacked game data in memory (VODKA: 512 to 768 MiB) and keeps base graphics pipelines loaded. Override with `LARP_INFLATE_CACHE_MB` and `LARP_KEEP_GRAPHICS_PIPELINES=default`. The effect on frame times has not been measured yet.
+- **Smooth** and **Max FPS** presets for an 8 GB card, with real frames only. Smooth keeps DLSS Quality and full textures and lowers the effects least visible in motion. Max FPS uses DLSS Performance and follows LarpCity's 8 GB profile. Choosing another preset restores the effects.
+- Ray tracing updates reuse each structure's decoded indices (idea from larp #6364, at most 64 MiB of video memory), and reading textures back from upload memory uses streaming loads (from larp #6555). Turn the first off with `LARP_RT_KEEP_INDICES=0`.
+- `scripts/viper-bench.ps1` measures frame rate, or which effects take the graphics card's time.
+- On PCs with about 48 GB of RAM or more, VIper keeps up to 2 GiB of unpacked game data in memory (VODKA: 512 to 768 MiB) and keeps base graphics pipelines loaded. Override with `LARP_INFLATE_CACHE_MB` and `LARP_KEEP_GRAPHICS_PIPELINES=default`.
 - Builds come from GitHub Actions and ship the replacement shaders VODKA published, checked by hash (`scripts/viper-shaders.ps1`).
 
-The program is still named `vodka.exe` and uses the same caches and saves, so you can compare both. Everything below is VODKA's own documentation.
+The program is still named `vodka.exe` and uses the same caches and saves, so you can compare both. None of these changes has a measured frame rate gain yet. Everything below is VODKA's own documentation.
 
 ---
 

@@ -899,6 +899,85 @@ struct Structure {
     refitted: bool,
     /// An updated structure: where its newest update's compacted size is written.
     updated: Option<(Arc<PostBuild>, u32)>,
+    /// A bottom level that takes updates: its packed index buffers as decoded
+    /// for its build ([`Kept`]). Updates and copies keep their source's.
+    indices: Option<Arc<Kept>>,
+}
+
+/// A bottom level's packed index buffers, decoded for its build and kept for
+/// its updates. An update may change positions and transforms, never indices
+/// (D3D12's rule, which the title's updates follow on the console too), so
+/// decoding them again gives the same bytes: in LarpCity's measurement
+/// (larp #6364, whose idea this is) 97-150 small dispatches a frame.
+struct Kept {
+    resource: ID3D12Resource,
+    bytes: u64,
+    /// Each decoded geometry: (geometry, card address of its indices, triangles, corner swap).
+    at: Vec<(usize, u64, u32, bool)>,
+}
+
+// SAFETY: D3D12 objects are free-threaded.
+unsafe impl Send for Kept {}
+// SAFETY: as above.
+unsafe impl Sync for Kept {}
+
+impl Drop for Kept {
+    fn drop(&mut self) {
+        KEPT_BYTES.fetch_sub(self.bytes, Ordering::Relaxed);
+    }
+}
+
+/// Card memory of all [`Kept`] indices, and the most of it: past that a
+/// structure's indices are decoded at every update, as without this.
+static KEPT_BYTES: AtomicU64 = AtomicU64::new(0);
+const KEPT_MOST: u64 = 64 << 20;
+
+/// `LARP_RT_KEEP_INDICES` (default on).
+fn keeps_indices() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    crate::perf_flags::env_bool(&ON, "LARP_RT_KEEP_INDICES", "ray-tracing updates reuse decoded indices")
+}
+
+/// Takes `bytes` of the budget `used` (at most `most`), or nothing.
+fn reserve(used: &AtomicU64, bytes: u64, most: u64) -> bool {
+    used.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(bytes).filter(|&n| n <= most)).is_ok()
+}
+
+/// Whether kept indices `at` are those `decodes` would make: the same
+/// geometries, triangle counts and corner swaps.
+fn same_decodes(at: &[(usize, u64, u32, bool)], decodes: &[(usize, (u64, u64), u32, bool, u32)]) -> bool {
+    at.len() == decodes.len() && at.iter().zip(decodes).all(|(k, d)| (k.0, k.2, k.3) == (d.0, d.2, d.3))
+}
+
+/// Gives each update in `jobs` the decoded indices its standing structure
+/// keeps. A destination named earlier in the call is left alone: its
+/// standing structure is not the one the update will find. [`record_jobs`]
+/// checks again, at the build, that the structure is still the same.
+fn take_kept(l: &HostList, jobs: &mut [Job]) {
+    if !keeps_indices() {
+        return;
+    }
+    let amd = larp_shader::emit::host_is_amd();
+    let mut dests = DestBatch::default();
+    for job in jobs {
+        if dests.repeat(job.dest) || job.top || job.flags & PERFORM_UPDATE == 0 || job.decodes.is_empty() {
+            continue;
+        }
+        let Some(standing) = current(job.dest) else { continue };
+        let flags = resolved_build_flags(job.flags, Some(standing.update_source()), job.top, job.geom_sig, amd);
+        let Some(kept) = standing.indices.clone() else { continue };
+        if flags & PERFORM_UPDATE == 0 || !same_decodes(&kept.at, &job.decodes) {
+            continue;
+        }
+        for &(g, at, ..) in &kept.at {
+            job.geometries[g].Anonymous.Triangles.IndexBuffer = at;
+        }
+        l.keep(&kept.resource);
+        static SAID: std::sync::Once = std::sync::Once::new();
+        SAID.call_once(|| tracing::info!("host ray tracing: updates reuse their structure's decoded indices (said once)"));
+        job.taken = true;
+        job.kept = Some(kept);
+    }
 }
 
 impl Structure {
@@ -3242,6 +3321,10 @@ struct Job {
     geometries: Vec<D3D12_RAYTRACING_GEOMETRY_DESC>,
     /// Bottom level: packed index buffers to decode (geometry, source, triangles, corner swap, ib bytes).
     decodes: Vec<(usize, (u64, u64), u32, bool, u32)>,
+    /// Bottom level: its decoded indices kept for later updates ([`Kept`]):
+    /// made for this build, or with `taken` those of the structure it updates.
+    kept: Option<Arc<Kept>>,
+    taken: bool,
     /// Bottom level: quantised positions (vertex format 16) to decode (geometry, source of the
     /// header and vertices, vertices, stride).
     positions: Vec<(usize, (u64, u64), u32, u32)>,
@@ -3668,6 +3751,7 @@ pub(crate) fn copied(list: usize, dest: u64, source: u64, mode: u32) {
                 compacted,
                 refitted: from.refitted,
                 updated,
+                indices: from.indices.clone(),
             });
         }
         l.hold(Box::new(access));
@@ -3766,6 +3850,8 @@ fn job(dest: u64, inputs: u64) -> Option<Job> {
         count,
         geometries: Vec::new(),
         decodes: Vec::new(),
+        kept: None,
+        taken: false,
         positions: Vec::new(),
         transforms: Vec::new(),
         instances: None,
@@ -4822,51 +4908,99 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
     if jobs.is_empty() {
         return false;
     }
-    // Decoded indices ([`decoded_indices`]) and positions (12 bytes a vertex): one buffer for
-    // the call.
+    take_kept(l, &mut jobs);
+    // A structure that takes updates gets its decoded indices in a buffer of
+    // its own, which lives as long as it does ([`Kept`]).
+    let own: Vec<Option<(ID3D12Resource, u64, u64)>> = jobs
+        .iter()
+        .map(|j| {
+            if j.taken || j.top || j.flags & ALLOW_UPDATE == 0 || j.decodes.is_empty() || !keeps_indices() {
+                return None;
+            }
+            let bytes: u64 = j.decodes.iter().map(|d| decoded_indices(d.2)).sum();
+            if !reserve(&KEPT_BYTES, bytes, KEPT_MOST) {
+                return None;
+            }
+            let Some(made) = buffer(bytes, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, "ray tracing kept indices") else {
+                KEPT_BYTES.fetch_sub(bytes, Ordering::Relaxed);
+                return None;
+            };
+            // SAFETY: a live buffer.
+            let gpu = unsafe { made.GetGPUVirtualAddress() };
+            Some((made, gpu, bytes))
+        })
+        .collect();
+    // The other decoded indices ([`decoded_indices`]) and positions (12 bytes a vertex): one
+    // buffer for the call.
     let decoded: u64 = jobs
         .iter()
-        .flat_map(|j| {
-            let indices = j.decodes.iter().map(|d| decoded_indices(d.2));
+        .zip(&own)
+        .flat_map(|(j, own)| {
+            let here = !j.taken && own.is_none();
+            let indices = j.decodes.iter().filter(move |_| here).map(|d| decoded_indices(d.2));
             indices.chain(j.positions.iter().map(|p| (u64::from(p.2) * 12).next_multiple_of(256)))
         })
         .sum();
+    let keeping = own.iter().any(Option::is_some);
+    let out = if decoded > 0 {
+        buffer(decoded, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, "ray tracing decoded inputs")
+    } else {
+        None
+    };
     let mut passes = false;
     let mut written: Vec<ID3D12Resource> = Vec::new();
-    if decoded > 0
-        && let Some(out) = buffer(decoded, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, "ray tracing decoded inputs")
-    {
+    if out.is_some() || (decoded == 0 && keeping) {
         // The decoders can read title shader writes, just like the builds.
         // SAFETY: an open list and a live buffer.
         let base = unsafe {
             // Prior title writes to vertex and index inputs are unknown.
             l.list.ResourceBarrier(&[uav_barrier()]);
-            out.GetGPUVirtualAddress()
+            out.as_ref().map_or(0, |out| out.GetGPUVirtualAddress())
         };
         // Preserve the original allocation and offsets even on a hit. No
         // lookup table or separate sizing pass for unrelated geometries.
         let mut at = 0u64;
         let mut indices = LastDecode::default();
-        if jobs.iter().any(|j| !j.decodes.is_empty()) {
+        if jobs.iter().any(|j| !j.taken && !j.decodes.is_empty()) {
             ready.decode.bind(l);
         }
-        for job in &mut jobs {
+        for (job, own) in jobs.iter_mut().zip(own) {
+            if job.taken {
+                continue;
+            }
+            let mut next_own = own.as_ref().map_or(0, |own| own.1);
+            let mut kept = Vec::new();
             for &(g, (source, bias), triangles, swap, ib_bytes) in &job.decodes {
                 // SAFETY: geometry() produces only triangle descriptions.
                 let vertex_count = unsafe { job.geometries[g].Anonymous.Triangles.VertexCount };
                 let constants = [triangles, u32::from(swap), bias as u32, vertex_count, ib_bytes];
-                let gpu = indices.output(source, constants, base + at, || {
+                let decode = |to: u64| {
                     // SAFETY: an open list, live buffers (the copy is held by the list).
                     unsafe {
                         l.list.SetComputeRoot32BitConstants(0, 5, constants.as_ptr().cast(), 0);
                         l.list.SetComputeRootShaderResourceView(1, source);
-                        l.list.SetComputeRootUnorderedAccessView(2, base + at);
+                        l.list.SetComputeRootUnorderedAccessView(2, to);
                         l.list.Dispatch(triangles.div_ceil(2).div_ceil(64).max(1), 1, 1);
                     }
                     C[C_DECODED].fetch_add(1, Ordering::Relaxed);
-                });
+                };
+                let gpu = if own.is_some() {
+                    // Never shared with the call's buffer, which only the list holds.
+                    let to = next_own;
+                    decode(to);
+                    next_own += decoded_indices(triangles);
+                    kept.push((g, to, triangles, swap));
+                    to
+                } else {
+                    let to = base + at;
+                    at += decoded_indices(triangles);
+                    indices.output(source, constants, to, || decode(to))
+                };
                 job.geometries[g].Anonymous.Triangles.IndexBuffer = gpu;
-                at += decoded_indices(triangles);
+            }
+            if let Some((resource, _, bytes)) = own {
+                written.push(resource.clone());
+                job.kept = Some(Arc::new(Kept { resource, bytes, at: kept }));
             }
         }
         if jobs.iter().any(|j| !j.positions.is_empty()) {
@@ -4892,11 +5026,12 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
             }
         }
         passes = true;
-        written.push(out);
+        written.extend(out);
     } else if decoded > 0 {
+        KEPT_BYTES.fetch_sub(own.iter().flatten().map(|own| own.2).sum::<u64>(), Ordering::Relaxed);
         // No buffer: the structures with packed indices or quantised positions get none.
         jobs.retain(|j| {
-            if j.decodes.is_empty() && j.positions.is_empty() {
+            if (j.taken || j.decodes.is_empty()) && j.positions.is_empty() {
                 return true;
             }
             discard(j.dest);
@@ -4990,6 +5125,15 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
             let updating = flags & PERFORM_UPDATE != 0;
             if job.flags & PERFORM_UPDATE != 0 && !updating {
                 C[C_UPDATE_WITHOUT].fetch_add(1, Ordering::Relaxed);
+            }
+            // Its indices are those of the structure [`take_kept`] found.
+            // Another one there now may be another mesh.
+            if job.taken {
+                let standing = previous.as_ref().and_then(|s| s.indices.as_ref());
+                if !updating || !standing.zip(job.kept.as_ref()).is_some_and(|(a, b)| Arc::ptr_eq(a, b)) {
+                    discard_previous(job.dest, previous.as_ref());
+                    continue;
+                }
             }
             let need = job.scratch_size(updating);
             // The title's scratch (a host address), or `None`: a range of
@@ -5127,6 +5271,7 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
                     compacted: None,
                     refitted: updating,
                     updated: None,
+                    indices: job.kept.clone(),
                 },
             });
         }
@@ -7997,7 +8142,28 @@ mod cpu_overhaul_tests {
             compacted: None,
             refitted: false,
             updated: None,
+            indices: None,
         }
+    }
+
+    /// Kept indices serve only the decodes they were made by, and their
+    /// memory is bounded.
+    #[test]
+    fn kept_indices_match_geometry_and_stay_in_budget() {
+        let at = [(0, 0x1000, 12, false), (2, 0x2000, 30, true)];
+        let same = [(0, (0x9000, 0), 12, false, 24), (2, (0xA000, 4), 30, true, 60)];
+        assert!(super::same_decodes(&at, &same));
+        assert!(!super::same_decodes(&at, &same[..1]));
+        for (geometry, triangles, swap) in [(1, 30, true), (2, 31, true), (2, 30, false)] {
+            let other = [same[0], (geometry, (0xA000, 4), triangles, swap, 60)];
+            assert!(!super::same_decodes(&at, &other));
+        }
+        let used = std::sync::atomic::AtomicU64::new(0);
+        assert!(super::reserve(&used, 60, 100));
+        assert!(!super::reserve(&used, 41, 100));
+        assert!(super::reserve(&used, 40, 100));
+        assert!(!super::reserve(&used, u64::MAX, 100));
+        assert_eq!(used.into_inner(), 100);
     }
 
     /// A full bottom-level build of job `k` into `dest`, sized against build `previous`.
